@@ -7,7 +7,8 @@ import { join, resolve } from "node:path";
 const require = createRequire(import.meta.url);
 const { KeywordSpotter } = require("sherpa-onnx-node");
 const model = resolve("models/ren-kws");
-const threshold = 0.25;
+const threshold = Number(process.env.REN_WAKE_THRESHOLD ?? 0.25);
+if (!Number.isFinite(threshold) || threshold <= 0 || threshold > 1) throw new Error("REN_WAKE_THRESHOLD must be between 0 and 1");
 const spotter = new KeywordSpotter({
   featConfig: { sampleRate: 16000, featureDim: 80 },
   modelConfig: { transducer: { encoder: join(model, "encoder.onnx"), decoder: join(model, "decoder.onnx"), joiner: join(model, "joiner.onnx") }, tokens: join(model, "tokens.txt"), numThreads: 1, provider: "cpu", debug: 0 },
