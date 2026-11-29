@@ -739,7 +739,7 @@ app.whenReady().then(() => {
       activeAskRequest = { token: value.contextToken, controller: askController };
       overlayWindow?.hide();
       try {
-        const response = await askTeacher({ question: value.question, frames: [], history: value.history }, await visionCredentials(), askController.signal);
+        const response = await askTeacher({ question: value.question, frames: [], history: value.history, inputMode: value.inputMode }, await visionCredentials(), askController.signal);
         if (askController.signal.aborted || voicePaused) throw new Error("Ren is paused or the request was cancelled.");
         return { ...response, annotations: [], visualLesson: undefined, reusedVisual: false, autoIllustrate: false };
       } finally {
@@ -752,7 +752,7 @@ app.whenReady().then(() => {
       const askController = new AbortController();
       activeAskRequest = { token: value.contextToken, controller: askController };
       try {
-        const response = await askTeacher({ question: value.question, frames: [], history: value.history }, await visionCredentials(), askController.signal);
+        const response = await askTeacher({ question: value.question, frames: [], history: value.history, inputMode: value.inputMode }, await visionCredentials(), askController.signal);
         if (askController.signal.aborted || voicePaused) throw new Error("Ren is paused or the request was cancelled.");
         return { ...response, annotations: [], visualLesson: undefined, reusedVisual: false, autoIllustrate: false };
       } finally {
@@ -779,7 +779,7 @@ app.whenReady().then(() => {
     const directImageAvailable = Boolean(credentials && new URL(credentials.baseUrl).origin === "https://api.openai.com");
     const hostedImageAvailable = directImageAvailable ? false : Boolean(await hostedImageCredentials().catch(() => null));
     if (askController.signal.aborted || voicePaused) throw new Error("Ren is paused or the request was cancelled.");
-    const response = await askTeacher({ question: pointedQuestion, frames: useScreen ? capture.frames : [], history: value.history, priorVisualLesson, transformPriorVisual }, credentials, askController.signal);
+    const response = await askTeacher({ question: pointedQuestion, frames: useScreen ? capture.frames : [], history: value.history, inputMode: value.inputMode, priorVisualLesson, transformPriorVisual }, credentials, askController.signal);
     if (askController.signal.aborted || voicePaused) throw new Error("Ren is paused or the request was cancelled.");
     if (capture.generation !== visualGeneration) return { ...response, annotations: [], visualLesson: undefined, reusedVisual: false, autoIllustrate: false };
     const display = screen.getAllDisplays().find((item) => item.id === displayId);

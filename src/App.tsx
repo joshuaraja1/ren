@@ -4,6 +4,7 @@ import { PcmStreamPlayer } from "./pcm-player";
 import { interactiveSceneFor } from "../electron/interactive-scene";
 import { wantsVisualCreation } from "../electron/visual-intent";
 import { confirmedWakeQuestion } from "./wake-confirmation";
+import { isVoiceStopCommand } from "./voice-command";
 import { detectAgentJobIntent } from "../electron/agent-job-intent";
 import { continuesGuidedWorkflow, guidedHistory, wantsGuidedWorkflow, wantsToDelegateCurrentTask } from "../electron/guided-workflow";
 import type { AgentJobSnapshot } from "../electron/agent-jobs";
@@ -287,6 +288,18 @@ export function App() {
               return;
             }
             if (wakeSessionActiveRef.current && awaitingFollowUpRef.current && Date.now() >= wakeSessionUntilRef.current) closeWakeSession();
+            // Keep a wake path available while Ren is answering or running a
+            // task, even though ordinary follow-up audio is suppressed then.
+            // The cloud transcript must confirm the wake phrase before Ren
+            // treats the recording as a command.
+            if (!alwaysOnRef.current && nativeWakeRef.current && (speechCancelRef.current || askingRef.current || agentJobIdRef.current)) {
+              recentAudio.push(samples);
+              if (recentAudio.length > wakePreRollFrames) recentAudio.shift();
+              wakeQueue.push(samples);
+              if (wakeQueue.length > wakePreRollFrames) wakeQueue.shift();
+              void drainWakeQueue();
+              return;
+            }
             if (conversationOpenRef.current && (alwaysOnRef.current || wakeSessionActiveRef.current)) {
               wakeQueue.length = 0;
               // Wake-only conversations listen for a follow-up after Ren finishes
@@ -634,7 +647,7 @@ export function App() {
       wakeHandoffRef.current = false;
       wakeHandoffAudioRef.current = [];
       const transcript = wakeCandidate ? confirmedQuestion! : confirmedWakeQuestion(rawTranscript) ?? rawTranscript.replace(/^(?:hey\s+)?(?:ren|run|ran|ryan|wren)\b[.,:;\s-]*/i, "").trim();
-      if (/^(?:stop listening|that(?:'|’)s all|goodbye|bye(?: ren)?|cancel)[.!\s]*$/i.test(transcript)) { await endVoiceConversation(); return; }
+      if (isVoiceStopCommand(transcript)) { await endVoiceConversation(); return; }
       if (transcript) { beginWakeSession(); await askQuestion(transcript, true); }
       else {
         returnToWakeMode(false);
@@ -946,11 +959,11 @@ export function App() {
           const contextToken = crypto.randomUUID();
           activeAskTokenRef.current = contextToken;
           if (fromVoice) traceVoice("request_sent");
-          return window.ren!.ask({ question: clean, frames: [], contextToken, history });
+          return window.ren!.ask({ question: clean, frames: [], contextToken, history, inputMode: fromVoice ? "voice" : "text" });
         }
         activeAskTokenRef.current = context.contextToken ?? null;
         if (fromVoice) traceVoice("request_sent");
-        return window.ren!.ask({ question: clean, ...context, history });
+        return window.ren!.ask({ question: clean, ...context, history, inputMode: fromVoice ? "voice" : "text" });
       })() : { answer: "I can see the interaction working in preview mode. The packaged desktop app will use your current screen and cursor as context.", annotations: [], provider: "demo" as const };
       if (!response || generation !== askGenerationRef.current) return;
       if (fromVoice) traceVoice("answer_ready");

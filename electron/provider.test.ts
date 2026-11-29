@@ -39,6 +39,32 @@ describe("follow-up validation", () => {
 });
 
 describe("provider privacy boundary", () => {
+  it("acknowledges an actual microphone transcript without claiming raw audio access", async () => {
+    const fetchCall = vi.fn();
+    vi.stubGlobal("fetch", fetchCall);
+    try {
+      const result = await askTeacher({ question: "Can you hear me?", frames: [], history: [], inputMode: "voice" }, null);
+      expect(result.answer).toMatch(/words are coming through the microphone/i);
+      expect(result.answer).toMatch(/transcript/i);
+      expect(fetchCall).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("tells the model whether the current question was spoken or typed", async () => {
+    const prompts: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, options: RequestInit) => {
+      const body = JSON.parse(String(options.body)) as { messages: Array<{ role: string; content: string }> };
+      prompts.push(body.messages[0].content);
+      return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify({ answer: "I got your question." }) } }] }) };
+    }));
+    const credentials = { apiKey: "test", model: "vision", baseUrl: "https://example.com/v1" };
+    try {
+      await askTeacher({ question: "Explain photosynthesis", frames: [], history: [], inputMode: "voice" }, credentials);
+      await askTeacher({ question: "Explain photosynthesis", frames: [], history: [], inputMode: "text" }, credentials);
+      expect(prompts[0]).toContain("transcribed from Ren's");
+      expect(prompts[1]).toContain("current request was typed");
+    } finally { vi.unstubAllGlobals(); }
+  });
   it("grounds every turn in its own image as screen sharing starts and stops", async () => {
     const fetchCall = vi.fn(async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify({ answer: "I can see a chart on this screen.", annotations: [] }) } }] }) }));
     vi.stubGlobal("fetch", fetchCall);

@@ -132,6 +132,31 @@ afterEach(() => {
 });
 
 describe("voice interruption and follow-ups", () => {
+  it("hears Hey Ren stop while speaking and cancels playback before it finishes", async () => {
+    let now = 10_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const ask = vi.fn(async () => response("A long explanation that Ren is still speaking."));
+    const harness = makeHarness(["Explain this", "Hey Ren, stop"], ask as RenBridge["ask"]);
+    harness.wakeFeed.mockResolvedValueOnce(true);
+    harness.renderApp();
+    await waitFor(() => expect(harness.processAudio).toBeTypeOf("function"));
+    harness.activate();
+    await waitFor(() => expect(harness.speechStart).toHaveBeenCalledOnce());
+    harness.feedFrames(3);
+    now += 2_100;
+    harness.silence();
+    await waitFor(() => expect(harness.speak).toHaveBeenCalledOnce());
+    // Ren is still playing its first reply. Its own playback suppression must
+    // not block a new wake phrase from the user.
+    harness.feedFrames(1);
+    await waitFor(() => expect(harness.speechStart).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(harness.cancelSpeech).toHaveBeenCalled());
+    now += 2_100;
+    harness.silence();
+    await waitFor(() => expect(harness.speechFinish).toHaveBeenCalledTimes(2));
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
   it("ignores a false local wake hit from a show and answers only after Hey Ren is transcribed", async () => {
     let now = 10_000;
     vi.spyOn(Date, "now").mockImplementation(() => now);
@@ -239,6 +264,7 @@ describe("voice interruption and follow-ups", () => {
     await waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
     expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({
       question: "And the fan?",
+      inputMode: "voice",
       history: expect.arrayContaining([expect.objectContaining({ role: "assistant", content: "The engine drives the fan." })]),
     }));
     await waitFor(() => expect(harness.speak).toHaveBeenCalledTimes(2));
@@ -415,5 +441,27 @@ describe("voice interruption and follow-ups", () => {
     await waitFor(() => expect(ask).toHaveBeenCalledWith(expect.objectContaining({ question: "Explain the diagram instead" })));
     await waitFor(() => expect(harness.speak).toHaveBeenCalledWith(expect.any(String), "Here is the new answer."));
     expect(harness.speak).not.toHaveBeenCalledWith(expect.any(String), "The old job finished too late.");
+  });
+
+  it("hears Hey Ren stop during a running job in wake-only mode", async () => {
+    let now = 30_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const ask = vi.fn(async () => response("unused"));
+    const harness = makeHarness(["Start a job to research electric motors", "Hey Ren, that's enough"], ask as RenBridge["ask"]);
+    harness.wakeFeed.mockResolvedValueOnce(true);
+    harness.renderApp();
+    await waitFor(() => expect(harness.processAudio).toBeTypeOf("function"));
+    harness.activate();
+    await waitFor(() => expect(harness.speechStart).toHaveBeenCalledTimes(1));
+    await finishUtterance(harness, () => { now += 2_100; });
+    await waitFor(() => expect(harness.startAgentJob).toHaveBeenCalled());
+    harness.emitAgentJob(harness.runningJob);
+    harness.feedFrames(1);
+    await waitFor(() => expect(harness.cancelAgentJob).toHaveBeenCalledWith("job-one"));
+    await waitFor(() => expect(harness.speechStart).toHaveBeenCalledTimes(2));
+    now += 2_100;
+    harness.silence();
+    await waitFor(() => expect(harness.speechFinish).toHaveBeenCalledTimes(2));
+    expect(ask).not.toHaveBeenCalled();
   });
 });

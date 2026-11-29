@@ -26,6 +26,7 @@ export type AskRequest = {
   question: string;
   frames: string[];
   history: ConversationTurn[];
+  inputMode?: "voice" | "text";
   pointer?: Point;
   contextToken?: string;
 };
