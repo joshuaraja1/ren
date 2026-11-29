@@ -21,6 +21,37 @@ let displayFrame: CGRect? = {
           width.doubleValue > 0, height.doubleValue > 0 else { return nil }
     return CGRect(x: x.doubleValue, y: y.doubleValue, width: width.doubleValue, height: height.doubleValue)
 }()
+if action == "privacy-inventory" {
+    guard let displayFrame,
+          let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+        fputs("Could not inspect visible windows.\n", stderr)
+        exit(3)
+    }
+    var visible: [[String: String]] = []
+    var seen: Set<String> = []
+    for window in windows {
+        guard let layer = window[kCGWindowLayer as String] as? Int, layer >= 0,
+              let rawBounds = window[kCGWindowBounds as String] as? [String: Any],
+              let x = rawBounds["X"] as? NSNumber, let y = rawBounds["Y"] as? NSNumber,
+              let width = rawBounds["Width"] as? NSNumber, let height = rawBounds["Height"] as? NSNumber,
+              width.doubleValue > 0, height.doubleValue > 0,
+              let number = window[kCGWindowOwnerPID as String] as? NSNumber else { continue }
+        let frame = CGRect(x: x.doubleValue, y: y.doubleValue, width: width.doubleValue, height: height.doubleValue)
+        if frame.intersection(displayFrame).isNull { continue }
+        let pid = pid_t(number.intValue)
+        let app = NSRunningApplication(processIdentifier: pid)
+        let bundle = app?.bundleIdentifier ?? ""
+        if bundle == "ai.ren.teacher" { continue }
+        let name = app?.localizedName ?? (window[kCGWindowOwnerName as String] as? String ?? "Unknown")
+        if bundle.isEmpty && name == "Window Server" { continue }
+        let key = "\(pid):\(bundle)"
+        if seen.insert(key).inserted { visible.append(["bundle": bundle, "name": name]) }
+    }
+    guard let json = try? JSONSerialization.data(withJSONObject: visible),
+          let text = String(data: json, encoding: .utf8) else { exit(3) }
+    print("REN_PRIVACY_INVENTORY:\(text)")
+    exit(0)
+}
 func visibleApps() -> [VisibleApp] {
     let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     var apps: [VisibleApp] = []

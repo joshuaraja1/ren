@@ -33,6 +33,8 @@ export type AskRequest = {
 
 export type FocusBounds = { x: number; y: number; width: number; height: number };
 export type ScreenContext = { frames: string[]; pointer: Point; focus?: FocusBounds; contextToken?: string };
+export type ScreenPrivacySettings = { excludedApps: string[] };
+export type VisiblePrivacyApp = { bundle: string; name: string; protectedByDefault: boolean };
 
 export type AmbientStatus = {
   ready: boolean;
@@ -78,6 +80,9 @@ export type RenBridge = {
   setExpanded(expanded: boolean, tall?: boolean): Promise<void>;
   setCompanionVisible(visible: boolean): Promise<void>;
   captureContext(preserveVisual?: boolean, question?: string): Promise<ScreenContext>;
+  screenPrivacyStatus(): Promise<ScreenPrivacySettings>;
+  saveScreenPrivacySettings(excludedApps: string[]): Promise<ScreenPrivacySettings>;
+  visiblePrivacyApps(): Promise<VisiblePrivacyApp[]>;
   wakeAvailable(): Promise<boolean>;
   wakeStart(sampleRate: number): Promise<boolean>;
   wakeFeed(samples: number[]): Promise<boolean>;

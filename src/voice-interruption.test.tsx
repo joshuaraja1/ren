@@ -52,7 +52,8 @@ function makeHarness(transcripts: string[], ask: RenBridge["ask"]) {
       audioSources.push(source);
       return source;
     }
-    async resume() {}
+    async resume() { this.state = "running"; }
+    async suspend() { this.state = "suspended"; }
     async close() {}
   }
 
@@ -150,11 +151,64 @@ describe("voice interruption and follow-ups", () => {
     // not block a new wake phrase from the user.
     harness.feedFrames(1);
     await waitFor(() => expect(harness.speechStart).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(harness.cancelSpeech).toHaveBeenCalled());
+    expect(harness.cancelSpeech).not.toHaveBeenCalled();
     now += 2_100;
     harness.silence();
     await waitFor(() => expect(harness.speechFinish).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(harness.cancelSpeech).toHaveBeenCalled());
     expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("resumes an answer after background audio produces an unconfirmed wake hit", async () => {
+    let now = 10_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const ask = vi.fn(async () => response("The wheel turns on an axle."));
+    const harness = makeHarness(["Explain the wheel", "The show is still playing"], ask as RenBridge["ask"]);
+    harness.wakeFeed.mockResolvedValueOnce(true);
+    harness.renderApp();
+    await waitFor(() => expect(harness.processAudio).toBeTypeOf("function"));
+    harness.activate();
+    await waitFor(() => expect(harness.speechStart).toHaveBeenCalledOnce());
+    harness.feedFrames(3);
+    now += 2_100;
+    harness.silence();
+    await waitFor(() => expect(harness.speak).toHaveBeenCalledOnce());
+    harness.feedFrames(1);
+    await waitFor(() => expect(harness.speechStart).toHaveBeenCalledTimes(2));
+    expect(harness.cancelSpeech).not.toHaveBeenCalled();
+    now += 2_100;
+    harness.silence();
+    await waitFor(() => expect(harness.speechFinish).toHaveBeenCalledTimes(2));
+    expect(harness.cancelSpeech).not.toHaveBeenCalled();
+    expect(ask).toHaveBeenCalledTimes(1);
+    const [speechId] = harness.speak.mock.calls[0];
+    act(() => { harness.speechData?.({ id: speechId, chunk: btoa("\0".repeat(4096)), done: true }); });
+    act(() => { harness.audioSources[0].onended?.(); });
+    await waitFor(() => expect(harness.voiceDiagnostic.mock.calls.map(([stage]) => stage)).toContain("playback_done"));
+  });
+
+  it("resumes an answer if the wake confirmation speech stream cannot open", async () => {
+    let now = 10_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const ask = vi.fn(async () => response("This answer should continue."));
+    const harness = makeHarness(["Explain this"], ask as RenBridge["ask"]);
+    harness.speechStart.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    harness.wakeFeed.mockResolvedValueOnce(true);
+    harness.renderApp();
+    await waitFor(() => expect(harness.processAudio).toBeTypeOf("function"));
+    harness.activate();
+    await waitFor(() => expect(harness.speechStart).toHaveBeenCalledOnce());
+    harness.feedFrames(3);
+    now += 2_100;
+    harness.silence();
+    await waitFor(() => expect(harness.speak).toHaveBeenCalledOnce());
+    harness.feedFrames(1);
+    await waitFor(() => expect(harness.speechStart).toHaveBeenCalledTimes(2));
+    expect(harness.cancelSpeech).not.toHaveBeenCalled();
+    const [speechId] = harness.speak.mock.calls[0];
+    act(() => { harness.speechData?.({ id: speechId, chunk: btoa("\0".repeat(4096)), done: true }); });
+    act(() => { harness.audioSources[0].onended?.(); });
+    await waitFor(() => expect(harness.voiceDiagnostic.mock.calls.map(([stage]) => stage)).toContain("playback_done"));
   });
 
   it("ignores a false local wake hit from a show and answers only after Hey Ren is transcribed", async () => {
@@ -457,11 +511,12 @@ describe("voice interruption and follow-ups", () => {
     await waitFor(() => expect(harness.startAgentJob).toHaveBeenCalled());
     harness.emitAgentJob(harness.runningJob);
     harness.feedFrames(1);
-    await waitFor(() => expect(harness.cancelAgentJob).toHaveBeenCalledWith("job-one"));
     await waitFor(() => expect(harness.speechStart).toHaveBeenCalledTimes(2));
+    expect(harness.cancelAgentJob).not.toHaveBeenCalled();
     now += 2_100;
     harness.silence();
     await waitFor(() => expect(harness.speechFinish).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(harness.cancelAgentJob).toHaveBeenCalledWith("job-one"));
     expect(ask).not.toHaveBeenCalled();
   });
 });

@@ -99,8 +99,10 @@ export function validateSceneSpec(value: unknown, partIds: Iterable<string>): Sc
     const nearest = position ? matching.reduce((best, primitive) =>
       Math.hypot(...position.map((value, axis) => value - primitive.position[axis]))
       < Math.hypot(...position.map((value, axis) => value - best.position[axis])) ? primitive : best, matching[0]) : matching[0];
-    const nearby = position && Math.hypot(...position.map((value, axis) => value - nearest.position[axis]))
-      <= Math.hypot(...nearest.scale.map((size) => size / 2)) + .2;
+    const nearby = position && (nearest.rotation.every((angle) => Math.abs(angle) < .0001)
+      ? position.every((value, axis) => Math.abs(value - nearest.position[axis]) <= nearest.scale[axis] / 2 + .2)
+      : Math.hypot(...position.map((value, axis) => value - nearest.position[axis]))
+        <= Math.hypot(...nearest.scale.map((size) => size / 2)) + .2);
     anchored.add(anchor.partId);
     anchors.push({ partId: anchor.partId, position: nearby ? position : nearest.position });
   }

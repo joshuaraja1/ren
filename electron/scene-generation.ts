@@ -39,8 +39,16 @@ export function matchesLessonSubject(scene: SceneSpec, lesson: VisualLesson): bo
     /\b(?:turbine|generator)\b/i,
   ];
   const titleCategory = categories.findIndex((pattern) => pattern.test(lesson.title));
-  const sceneCategory = categories.findIndex((pattern) => pattern.test(scene.subject));
-  return titleCategory < 0 || sceneCategory < 0 || titleCategory === sceneCategory;
+  let sceneCategory = categories.findIndex((pattern) => pattern.test(scene.subject));
+  if (titleCategory === 0 && /\braspberry\s*pi\b/i.test(lesson.title) && /\bpi\b/i.test(scene.subject)) sceneCategory = 0;
+  if (titleCategory >= 0) return titleCategory === sceneCategory;
+  // Unrecognized subjects still need a shared identifying word. A valid
+  // geometric structure with an unrelated subject is not a useful diagram.
+  const common = new Set(["a", "an", "the", "of", "for", "how", "works", "working", "show", "model", "diagram", "assembly", "connection", "system", "small", "large", "3d"]);
+  const tokens = (value: string) => value.toLowerCase().match(/[a-z][a-z0-9-]{2,}/g)?.filter((word) => !common.has(word)) ?? [];
+  const titleTokens = tokens(lesson.title);
+  const sceneTokens = new Set(tokens(scene.subject));
+  return titleTokens.length > 0 && titleTokens.some((word) => sceneTokens.has(word));
 }
 
 export async function generateSceneSpec(

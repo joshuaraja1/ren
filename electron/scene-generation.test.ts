@@ -26,8 +26,11 @@ describe("generic subject model generation", () => {
   it("rejects a geometrically valid model of the wrong subject", () => {
     const desktop = { ...lesson, title: "Desktop computer assembly" };
     expect(matchesLessonSubject({ ...model, subject: "Bicycle front wheel", fidelity: "conceptual" }, desktop)).toBe(false);
+    expect(matchesLessonSubject({ ...model, subject: "Unrelated sculpture", fidelity: "conceptual" }, desktop)).toBe(false);
     expect(matchesLessonSubject({ ...model, subject: "Open desktop computer tower", fidelity: "conceptual" }, desktop)).toBe(true);
     expect(matchesLessonSubject({ ...model, subject: "Cellular handset", fidelity: "conceptual" }, { ...lesson, title: "Mobile phone internals" })).toBe(true);
+    expect(matchesLessonSubject({ ...model, subject: "Banana", fidelity: "conceptual" }, { ...lesson, title: "Centrifugal pump" })).toBe(false);
+    expect(matchesLessonSubject({ ...model, subject: "Sectioned pump", fidelity: "conceptual" }, { ...lesson, title: "Centrifugal pump" })).toBe(true);
   });
 
   it("retries an unrelated generated object before displaying a model", async () => {

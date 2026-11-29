@@ -1,0 +1,160 @@
+name: Desktop release candidate
+
+# Builds reviewable packages only. Public publication is a separate decision.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: Signed and notarized macOS candidate
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    env:
+      CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Require signing and notarization credentials
+        run: |
+          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!name}" ]; then echo "Missing release credential: $name" >&2; exit 1; fi
+          done
+      - run: npm ci
+      - run: npm run build
+      - name: Build signed and notarized packages
+        run: npx electron-builder --mac --publish never
+      - name: Verify macOS signature and Gatekeeper
+        run: |
+          app_path=$(find release -maxdepth 3 -type d -name Ren.app -print -quit)
+          test -n "$app_path"
+          codesign --verify --deep --strict "$app_path"
+          xcrun stapler validate "$app_path"
+          spctl --assess --type execute --verbose "$app_path"
+      - run: node scripts/release-checksums.mjs create release
+      - run: node scripts/release-checksums.mjs verify release
+      - uses: actions/attest@v4
+        with:
+          subject-path: |
+            release/*.dmg
+            release/*.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ren-macos-candidate-${{ github.sha }}
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
+
+  windows:
+    name: Authenticode-signed Windows candidate
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    env:
+      WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+      WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Require Windows signing credentials
+        shell: pwsh
+        run: |
+          if (-not $env:WIN_CSC_LINK -or -not $env:WIN_CSC_KEY_PASSWORD) {
+            throw 'Windows code-signing credentials are missing'
+          }
+      - run: npm ci
+      - run: npm run build
+      - name: Build signed packages
+        run: npx electron-builder --win --publish never
+      - name: Verify every Windows executable signature
+        shell: pwsh
+        run: |
+          $packages = @(Get-ChildItem release -Filter *.exe)
+          if ($packages.Count -eq 0) { throw 'No Windows executable packages were built' }
+          foreach ($package in $packages) {
+            $signature = Get-AuthenticodeSignature $package.FullName
+            if ($signature.Status -ne 'Valid') { throw "Invalid signature: $($package.Name) ($($signature.Status))" }
+          }
+          $app = Get-ChildItem release -Recurse -Filter Ren.exe | Where-Object { $_.FullName -match 'win-unpacked' } | Select-Object -First 1
+          if (-not $app) { throw 'Missing unpacked Windows app for signature verification' }
+          $appSignature = Get-AuthenticodeSignature $app.FullName
+          if ($appSignature.Status -ne 'Valid') { throw "Invalid app signature: $($appSignature.Status)" }
+      - run: node scripts/release-checksums.mjs create release
+      - run: node scripts/release-checksums.mjs verify release
+      - uses: actions/attest@v4
+        with:
+          subject-path: release/*.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ren-windows-candidate-${{ github.sha }}
+          path: |
+            release/*.exe
+            release/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
+
+  linux:
+    name: Attested Linux candidate
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install native hook headers
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxrandr-dev libxtst-dev libxt-dev libxext-dev
+      - run: npm ci
+      - run: npm run build
+      - run: npx electron-builder --linux --publish never
+      - run: node scripts/release-checksums.mjs create release
+      - run: node scripts/release-checksums.mjs verify release
+      - uses: actions/attest@v4
+        with:
+          subject-path: |
+            release/*.AppImage
+            release/*.deb
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ren-linux-candidate-${{ github.sha }}
+          path: |
+            release/*.AppImage
+            release/*.deb
+            release/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30

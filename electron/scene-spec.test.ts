@@ -51,6 +51,9 @@ describe("subject 3D scene contract", () => {
     expect(validateSceneSpec({ ...scene, primitives: [...scene.primitives, ...Array(39).fill(scene.primitives[0])] }, ["body", "display"])).toBeNull();
     expect(validateSceneSpec({ ...scene, anchors: [scene.anchors[0], { partId: "display", position: [5, 5, 5] }] }, ["body", "display"])?.anchors[1].position).toEqual([0, .8, .3]);
     expect(validateSceneSpec({ ...scene, anchors: [scene.anchors[0], { partId: "display", position: [0, 2.3, .3] }] }, ["body", "display"])?.anchors[1].position).toEqual([0, .8, .3]);
+    // A thin display's label must not float well in front of its face merely
+    // because that point is within the long diagonal of the rectangle.
+    expect(validateSceneSpec({ ...scene, anchors: [scene.anchors[0], { partId: "display", position: [0, .8, .8] }] }, ["body", "display"])?.anchors[1].position).toEqual([0, .8, .3]);
     expect(validateSceneSpec({ ...scene, primitives: [{ ...scene.primitives[0], position: [0, 0, 0] }, { ...scene.primitives[1], position: [0, 0, 0] }] }, ["body", "display"])).toBeNull();
   });
 

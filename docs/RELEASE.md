@@ -44,6 +44,44 @@ Local unsigned distributable for the current operating system:
 npm run dist:staging
 ```
 
+## Nonpublishing release candidate
+
+The manual **Desktop release candidate** workflow runs only from `main` and
+builds macOS, Windows, and Linux packages on native runners. It uploads review artifacts named by source commit for 30 days and
+does not publish a GitHub Release or update feed. It fails if a required
+signature or macOS Gatekeeper check fails. Each runner writes and verifies a
+`SHA256SUMS` manifest; GitHub attests the package files with build provenance.
+Run this workflow only from the exact source commit proposed for release, then
+verify downloaded packages against the manifest and attestation before
+installing them on clean test accounts.
+
+Required repository secrets for this candidate workflow:
+
+- macOS: `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`,
+  `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`.
+- Windows: `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`.
+
+The certificate links must point to signing certificates suitable for public
+distribution. Do not place credentials in source files or workflow logs. A
+candidate that cannot access those secrets must fail rather than silently
+upload an unsigned package. The workflow does not replace clean-account
+permission, voice, multi-monitor, accessibility, or installer QA.
+
+For a downloaded candidate, verify the checksum manifest with
+`node scripts/release-checksums.mjs verify <directory>` and verify the GitHub
+attestation with `gh attestation verify <package> --repo joshuaraja1/ren`.
+The checksum manifest itself is not signed; the package attestation binds each
+package to its build workflow and source commit.
+
+These candidate artifacts expire and are **not** a rollback archive. Before a
+public release, retain both the new and previous signed installers, their
+checksums, and their attestations in a durable versioned release location.
+Test a rollback on a clean account and an account upgraded from the previous
+version, including settings and saved-key compatibility. A manual rollback
+would reinstall the previous verified package; this has not yet been tested.
+Do not advertise automatic updates until an update feed is signed and a
+failed-update recovery path has passed an end-to-end test.
+
 ## Production release gate
 
 A public release must not be promoted from staging until all of these are true:
@@ -57,4 +95,8 @@ A public release must not be promoted from staging until all of these are true:
   remote ambient-audio fallback is not acceptable.
 - Update manifests are signed and rollback is tested.
 - The security support matrix in `SECURITY.md` is updated.
+
+There is currently no production update feed or tested rollback path. The
+candidate workflow deliberately stops before public publication until that
+gate and the physical QA above are completed.
 

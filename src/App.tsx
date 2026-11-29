@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import type { AmbientStatus, AskResponse, ConversationTurn, DeepgramStatus, HostedImageStatus, ScreenContext, VisionStatus, VoiceMode } from "./contracts";
+import type { AmbientStatus, AskResponse, ConversationTurn, DeepgramStatus, HostedImageStatus, ScreenContext, VisionStatus, VisiblePrivacyApp, VoiceMode } from "./contracts";
 import { PcmStreamPlayer } from "./pcm-player";
 import { interactiveSceneFor } from "../electron/interactive-scene";
 import { wantsVisualCreation } from "../electron/visual-intent";
@@ -66,6 +66,9 @@ export function App() {
   const [hosted, setHosted] = useState<HostedImageStatus>(demoHosted);
   const [hostedUrl, setHostedUrl] = useState("");
   const [hostedToken, setHostedToken] = useState("");
+  const [excludedApps, setExcludedApps] = useState<string[]>([]);
+  const [visiblePrivacyApps, setVisiblePrivacyApps] = useState<VisiblePrivacyApp[]>([]);
+  const [privacyError, setPrivacyError] = useState("");
   const [imageAvailable, setImageAvailable] = useState(false);
   const [imageRendering, setImageRendering] = useState(false);
   const [voiceShortcutAvailable, setVoiceShortcutAvailable] = useState(false);
@@ -79,6 +82,7 @@ export function App() {
   const imageRenderingRef = useRef(false);
   const queuedIllustrationRef = useRef(false);
   const speechCancelRef = useRef<(() => void) | null>(null);
+  const speechHoldRef = useRef<{ pause(): void; resume(): void } | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const wakeEnabledRef = useRef(false);
   const awakeUntilRef = useRef(0);
@@ -139,6 +143,7 @@ export function App() {
       setHostedUrl(status.baseUrl);
     }).catch(() => setError("Ren could not read the hosted image service settings."));
   }, []);
+  useEffect(() => { void window.ren?.screenPrivacyStatus?.().then((status) => setExcludedApps(status.excludedApps)).catch(() => setPrivacyError("Screen privacy settings could not be loaded. Capture is blocked until this is fixed.")); }, []);
   useEffect(() => window.ren?.onFocusSelection(() => {
     visionOpenRef.current = false;
     setVisionOpen(false);
@@ -166,11 +171,15 @@ export function App() {
   useEffect(() => window.ren?.onSpeechInput?.((input) => {
     if (!dictationActiveRef.current) return;
     if (input.error) {
+      const wakeCandidate = wakeCandidateRef.current;
       stopNativeDictation();
-      closeWakeSession();
-      conversationOpenRef.current = false;
-      awaitingFollowUpRef.current = false;
-      showVoiceError(input.error);
+      if (wakeCandidate) { restoreAfterRejectedWake(); setError(input.error); }
+      else {
+        closeWakeSession();
+        conversationOpenRef.current = false;
+        awaitingFollowUpRef.current = false;
+        showVoiceError(input.error);
+      }
     } else if (input.transcript?.trim()) void finishNativeDictation();
   }), []);
 
@@ -460,6 +469,18 @@ export function App() {
     hideCompanionSoon();
   }
 
+  function restoreAfterRejectedWake() {
+    if (speechHoldRef.current) {
+      speechHoldRef.current.resume();
+      setVoiceState("responding");
+    } else if (askingRef.current || agentJobIdRef.current) {
+      setVoiceState("processing");
+    } else {
+      closeWakeSession();
+      returnToWakeMode();
+    }
+  }
+
   async function endVoiceConversation() {
     interruptCurrentResponse();
     stopNativeDictation();
@@ -568,7 +589,8 @@ export function App() {
     if (!wakeCandidate || !voiceTraceIdRef.current) voiceTraceIdRef.current = crypto.randomUUID();
     const inputContext = microphoneContextRef.current;
     if (!inputContext || inputContext.state === "closed") { showVoiceError("Microphone input is not ready. Reopen Ren and try again."); return; }
-    interruptCurrentResponse();
+    if (wakeCandidate) speechHoldRef.current?.pause();
+    else interruptCurrentResponse();
     if (wakeSessionTimerRef.current) clearTimeout(wakeSessionTimerRef.current);
     wakeSessionTimerRef.current = null;
     conversationOpenRef.current = true;
@@ -610,9 +632,14 @@ export function App() {
       if (session !== dictationSessionRef.current) return;
       traceVoice("error");
       stopNativeDictation();
-      closeWakeSession();
-      conversationOpenRef.current = false;
-      showVoiceError(reason instanceof Error ? reason.message : "Deepgram is unavailable. Check your key and network in AI settings.");
+      if (wakeCandidate) {
+        restoreAfterRejectedWake();
+        setError(reason instanceof Error ? reason.message : "Deepgram is unavailable. Check your key and network in AI settings.");
+      } else {
+        closeWakeSession();
+        conversationOpenRef.current = false;
+        showVoiceError(reason instanceof Error ? reason.message : "Deepgram is unavailable. Check your key and network in AI settings.");
+      }
     }
   }
 
@@ -636,7 +663,7 @@ export function App() {
       if (session !== dictationSessionRef.current) return;
       traceVoice(rawTranscript ? "transcript_ready" : "transcript_empty");
       const confirmedQuestion = wakeCandidate ? confirmedWakeQuestion(rawTranscript) : null;
-      if (wakeCandidate && confirmedQuestion === null) { wakeHandoffRef.current = false; wakeHandoffAudioRef.current = []; traceVoice("transcript_rejected"); closeWakeSession(); returnToWakeMode(); return; }
+      if (wakeCandidate && confirmedQuestion === null) { wakeHandoffRef.current = false; wakeHandoffAudioRef.current = []; traceVoice("transcript_rejected"); restoreAfterRejectedWake(); return; }
       if (wakeCandidate && !confirmedQuestion) {
         const handoffAudio = wakeHandoffAudioRef.current.splice(0);
         wakeHandoffRef.current = false;
@@ -656,11 +683,16 @@ export function App() {
     } catch (reason) {
       if (session !== dictationSessionRef.current) return;
       traceVoice("error");
-      conversationOpenRef.current = false;
-      awaitingFollowUpRef.current = false;
       stopNativeDictation();
-      closeWakeSession();
-      showVoiceError(reason instanceof Error ? reason.message : "Deepgram could not finish dictation. Try again.");
+      if (wakeCandidate) {
+        restoreAfterRejectedWake();
+        setError(reason instanceof Error ? reason.message : "Deepgram could not finish dictation. Try again.");
+      } else {
+        conversationOpenRef.current = false;
+        awaitingFollowUpRef.current = false;
+        closeWakeSession();
+        showVoiceError(reason instanceof Error ? reason.message : "Deepgram could not finish dictation. Try again.");
+      }
     }
   }
 
@@ -729,6 +761,25 @@ export function App() {
     setVisionOpen(true);
     setError("");
     void setExpanded(true);
+    void refreshPrivacyApps();
+  }
+
+  async function refreshPrivacyApps() {
+    if (!window.ren?.visiblePrivacyApps) return;
+    try {
+      setVisiblePrivacyApps(await window.ren.visiblePrivacyApps());
+      setPrivacyError("");
+    } catch (reason) { setPrivacyError(reason instanceof Error ? reason.message : "Visible apps could not be listed."); }
+  }
+
+  async function togglePrivacyApp(bundle: string) {
+    if (!window.ren?.saveScreenPrivacySettings) return;
+    const next = excludedApps.includes(bundle) ? excludedApps.filter((item) => item !== bundle) : [...excludedApps, bundle];
+    try {
+      const saved = await window.ren.saveScreenPrivacySettings(next);
+      setExcludedApps(saved.excludedApps);
+      setPrivacyError("");
+    } catch (reason) { setPrivacyError(reason instanceof Error ? reason.message : "Could not save protected apps."); }
   }
 
   async function saveVision(event: FormEvent) {
@@ -780,6 +831,8 @@ export function App() {
     let progressTimer: ReturnType<typeof setTimeout> | null = null;
     let player: PcmStreamPlayer | null = null;
     let receivedChunk = false;
+    let held = false;
+    let speechHold: { pause(): void; resume(): void } | null = null;
     traceVoice("playback_requested");
     const finish = (reason?: string, notify = true) => {
       if (finished) return;
@@ -789,6 +842,7 @@ export function App() {
       unsubscribe();
       player?.dispose();
       speechCancelRef.current = null;
+      if (speechHoldRef.current === speechHold) speechHoldRef.current = null;
       if (reason) { setError(reason); showCompanion(); }
       traceVoice(reason ? "error" : "playback_done");
       suppressSpeechUntilRef.current = Date.now() + 300;
@@ -796,11 +850,31 @@ export function App() {
     };
     const expectProgressWithin = (ms: number) => {
       if (progressTimer) clearTimeout(progressTimer);
+      if (held) return;
       progressTimer = setTimeout(() => {
         void window.ren?.cancelSpeech?.(id);
         finish("Ren's voice stopped responding. Please try again.");
       }, ms);
     };
+    speechHold = {
+      pause: () => {
+        if (finished || held) return;
+        held = true;
+        if (startTimer) clearTimeout(startTimer);
+        if (progressTimer) clearTimeout(progressTimer);
+        void context.suspend().catch(() => finish("Ren could not pause speech for the wake check."));
+      },
+      resume: () => {
+        if (finished || !held) return;
+        held = false;
+        expectProgressWithin(20_000 + (player?.remainingPlaybackMs ?? 0));
+        void context.resume().catch(() => finish("Ren could not resume speech after the wake check."));
+      },
+    };
+    speechHoldRef.current = speechHold;
+    // A model response may finish while a tentative wake phrase is being
+    // transcribed. Keep that new speech silent until the wake is confirmed.
+    if (wakeCandidateRef.current || wakeHandoffRef.current) speechHold.pause();
     player = new PcmStreamPlayer(context, () => finish());
     unsubscribe = window.ren.onSpeechData((data) => {
       if (data.id !== id || finished) return;
@@ -821,11 +895,13 @@ export function App() {
       void window.ren?.cancelSpeech?.(id);
       finish(undefined, false);
     };
-    startTimer = setTimeout(() => {
-      if (context.state !== "running") finish("Audio playback did not start. Click Ren’s microphone button and try again.");
-    }, 10_000);
-    expectProgressWithin(20_000);
-    void context.resume().catch(() => finish("Audio playback could not start."));
+    if (!held) {
+      startTimer = setTimeout(() => {
+        if (context.state !== "running") finish("Audio playback did not start. Click Ren’s microphone button and try again.");
+      }, 10_000);
+      expectProgressWithin(20_000);
+      void context.resume().catch(() => finish("Audio playback could not start."));
+    }
     try {
       await window.ren.speak(id, text);
     } catch (reason) {
@@ -1049,6 +1125,7 @@ export function App() {
       {!visionOpen && panelTab === "connections" && <section className="panel-list"><div className="list-heading"><span className="hero-kicker">LOCAL CONNECTIONS</span><h1>Connections</h1><p>Connect the services Ren uses for voice and screen-aware answers.</p></div><button className="connection-row" onClick={openVisionSettings}><span>◉</span><span><strong>Deepgram voice</strong><small>{deepgram.mode === "connected" ? "Connected" : "Connect to use voice"}</small></span><b>↗</b></button><button className="connection-row" onClick={openVisionSettings}><span>✦</span><span><strong>OpenAI vision</strong><small>{vision.mode === "connected" ? "Connected" : "Connect for screen-aware answers"}</small></span><b>↗</b></button></section>}
       {visionOpen ? <form className="vision-settings" onSubmit={(event) => void saveVision(event)}><span className="step-kicker">CLOUD VOICE</span><h2>Connect Deepgram</h2><p>Ren keeps the small “Hey Ren” detector on your Mac. After it wakes, Ren streams your spoken question to Deepgram for transcription and sends reply text to Deepgram for speech. Ask a follow-up within 15 seconds after Ren finishes speaking without repeating “Hey Ren”. After the pause, say “Hey Ren” to start again. Always-on mode stays open until you turn it off. Deepgram may charge for usage.</p><label>Deepgram API key<input aria-label="Deepgram API key" type="password" value={deepgramInput} onChange={(event) => setDeepgramInput(event.target.value)} placeholder={deepgram.mode === "demo" ? "Enter your Deepgram key" : "Deepgram key saved"} autoComplete="off" /></label><div className="vision-actions"><button type="button" className="allow-button" onClick={() => void saveDeepgram()}>Save Deepgram key</button>{deepgram.mode === "connected" && <button type="button" onClick={() => void clearDeepgram()}>Remove Deepgram key</button>}</div><span className="step-kicker">SCREEN-AWARE ANSWERS</span><h2>Connect OpenAI</h2><p>Ren takes a fresh screen snapshot for every question and sends it with your question to OpenAI. OpenAI may charge for requests.</p><label>Model<input aria-label="Vision model" value={visionModel} onChange={(event) => setVisionModel(event.target.value)} spellCheck={false} /></label><label>OpenAI API key<input aria-label="OpenAI API key" type="password" value={visionKey} onChange={(event) => setVisionKey(event.target.value)} placeholder={vision.mode === "connected" ? "Leave blank to keep saved key" : "Enter your OpenAI key"} autoComplete="off" /></label><div className="vision-actions"><button type="submit" className="allow-button">Save OpenAI key</button><button type="button" onClick={() => { setDeepgramInput(""); setError(""); void setExpanded(false); }}>Back to Ren</button>{vision.mode === "connected" && <button type="button" onClick={() => void clearVision()}>Remove OpenAI key</button>}</div><div className="hosted-settings"><span className="step-kicker">REALISTIC ON-SCREEN IMAGES</span><h2>Ren image service</h2><p>{hosted.mode === "demo" ? "Connect the Ren hosted image service once. Your validated lesson part names and connections go to this service when you approve an illustration; no screen screenshot is sent. The service uses your Ren illustration allowance." : `Connected to ${hosted.host}. Illustration requests use your Ren allowance; no screen screenshot is sent.`}</p><label>Ren image service URL<input aria-label="Ren image service URL" value={hostedUrl} onChange={(event) => setHostedUrl(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void saveHosted(); } }} placeholder="https://images.ren.example/v1" spellCheck={false} /></label><label>Ren access token<input aria-label="Ren access token" type="password" value={hostedToken} onChange={(event) => setHostedToken(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void saveHosted(); } }} placeholder={hosted.mode === "connected" ? "Leave blank to keep saved token" : "Enter your Ren access token"} autoComplete="off" /></label><div className="vision-actions"><button type="button" className="allow-button" onClick={() => void saveHosted()}>Save image service</button>{hosted.mode === "connected" && <button type="button" onClick={() => void clearHosted()}>Disconnect service</button>}</div></div></form>
       : null}
+      {visionOpen && <section className="shortcut-settings" aria-label="Screen privacy settings"><span className="step-kicker">SCREEN PRIVACY</span><h2>Protected apps</h2><p>Ren blocks screen capture when a protected app has a window on the display. Common password managers are protected automatically. Choose other visible apps to protect too.</p><div className="vision-actions"><button type="button" onClick={() => void refreshPrivacyApps()}>Refresh visible apps</button></div>{privacyError && <p role="alert">{privacyError}</p>}{visiblePrivacyApps.filter((app, index, apps) => app.bundle && app.bundle !== "ai.ren.teacher" && apps.findIndex((item) => item.bundle === app.bundle) === index).map((app) => <label key={app.bundle} className="permission-row"><span>{app.name}{app.protectedByDefault ? " · Protected automatically" : ""}</span><input type="checkbox" aria-label={`Protect ${app.name}`} checked={app.protectedByDefault || excludedApps.includes(app.bundle)} disabled={app.protectedByDefault} onChange={() => void togglePrivacyApp(app.bundle)} /></label>)}{excludedApps.filter((bundle) => !visiblePrivacyApps.some((app) => app.bundle === bundle)).map((bundle) => <div className="permission-row" key={bundle}><span>{bundle}</span><button type="button" onClick={() => void togglePrivacyApp(bundle)}>Remove protection</button></div>)}</section>}
       {visionOpen && <section className="shortcut-settings"><span className="step-kicker">MAC SHORTCUTS</span><h2>Voice and screen access</h2><div className="permission-row"><span>Microphone · voice</span><b>{permission?.microphone ?? "checking"}</b></div><div className="permission-row"><span>Accessibility · triple Control and circle</span><b>{permission?.interaction ?? "checking"}</b></div><div className="permission-row"><span>Screen Recording · on-demand context</span><b>{permission?.screen ?? "checking"}</b></div><div className="vision-actions">{permission?.microphone !== "granted" && <button type="button" className="allow-button" onClick={() => void enableMicrophone()}>Enable microphone</button>}{permission?.interaction !== "granted" && <button type="button" className="allow-button" onClick={() => void enableCircle()}>Enable keyboard shortcut</button>}{permission?.screen !== "granted" && <button type="button" onClick={() => void openPermissionSettings()}>Enable screen context</button>}</div></section>}
     </>}
   </main>;

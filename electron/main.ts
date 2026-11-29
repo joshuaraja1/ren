@@ -14,6 +14,7 @@ import { startCircleInput, stopCircleInput } from "./circle-input.js";
 import type { FocusRegion } from "./circle-geometry.js";
 import { clearVisionSettings, saveVisionSettings, visionCredentials, visionStatus } from "./vision-settings.js";
 import { clearHostedImageSettings, hostedImageCredentials, hostedImageStatus, saveHostedImageSettings } from "./hosted-image-settings.js";
+import { assertScreenPrivacy, blockedCaptureApp, saveScreenPrivacySettings, screenPrivacySettings, visiblePrivacyApps } from "./screen-privacy.js";
 import { parseAskRequest } from "./request-validation.js";
 import { hasMeaningfulMotion } from "./frame-motion.js";
 import { isSameStableScreen } from "./screen-continuity.js";
@@ -52,7 +53,7 @@ let selectedFocus: { displayId: number; region: FocusRegion; createdAt: number }
 let userSketch: { displayId: number; points: FocusRegion["points"] } | null = null;
 let circleInputActive = false;
 const captureSession = new CaptureSession();
-let lastCaptureData: { token: string; generation: number; frames: string[]; pointer: { x: number; y: number }; focus?: { x: number; y: number; width: number; height: number }; firstSample: Uint8Array; secondSample: Uint8Array; dynamicContent: boolean; thumbnailSize: { width: number; height: number } } | null = null;
+let lastCaptureData: { token: string; displayId: number; generation: number; frames: string[]; pointer: { x: number; y: number }; focus?: { x: number; y: number; width: number; height: number }; firstSample: Uint8Array; secondSample: Uint8Array; dynamicContent: boolean; thumbnailSize: { width: number; height: number } } | null = null;
 let lastVisualLesson: ActiveVisual | null = null;
 let screenCaptureBusy = false;
 let imageRenderAbort: AbortController | null = null;
@@ -98,6 +99,12 @@ function sendOverlayIllustration(value: Illustration | null) {
 
 const collapsedSize = { width: 190, height: 38 };
 const expandedSize = { width: 475, height: 620 };
+const inputScriptPath = () => app.isPackaged ? join(process.resourcesPath, "ren-input.swift") : join(currentDirectory, "..", "scripts", "ren-input.swift");
+async function checkDisplayPrivacy(displayId: number) {
+  const display = screen.getAllDisplays().find((item) => item.id === displayId);
+  if (!display) throw new Error("The display changed. Screen capture was stopped.");
+  await assertScreenPrivacy(inputScriptPath(), display.bounds);
+}
 
 function onboardingMarkerPath() { return join(app.getPath("userData"), "onboarding-complete"); }
 function hasCompletedOnboarding() { return existsSync(onboardingMarkerPath()); }
@@ -296,6 +303,9 @@ app.whenReady().then(() => {
     requireMainRenderer(event);
     if (voicePaused) throw new Error("Ren is paused. Resume it before starting a job.");
     const pauseEpoch = voicePauseEpoch;
+    const jobToken = input && typeof input === "object" ? (input as { contextToken?: unknown }).contextToken : null;
+    if (typeof jobToken !== "string" || lastCaptureData?.token !== jobToken) throw new Error("Screen context expired. Ask again.");
+    await checkDisplayPrivacy(lastCaptureData.displayId);
     const jobInput = consumeAgentJobCapture(input, lastCaptureData, captureSession);
     lastCaptureData = null;
     const credentials = await visionCredentials();
@@ -559,24 +569,44 @@ app.whenReady().then(() => {
 
   ipcMain.handle("ren:list-sources", async (event) => {
     requireMainRenderer(event);
+    for (const display of screen.getAllDisplays()) await checkDisplayPrivacy(display.id);
     const sources = await desktopCapturer.getSources({ types: ["screen", "window"], thumbnailSize: { width: 320, height: 180 } });
+    for (const display of screen.getAllDisplays()) await checkDisplayPrivacy(display.id);
     return sources.map((source) => ({ id: source.id, name: source.name, thumbnail: source.thumbnail.toDataURL() }));
   });
   ipcMain.handle("ren:primary-source", async (event) => {
     requireMainRenderer(event);
+    await checkDisplayPrivacy(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id);
     const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 320, height: 180 } });
     const cursorDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-    const source = sources.find((candidate) => candidate.display_id === String(cursorDisplay.id)) ?? sources[0];
-    if (!source) throw new Error("No display source is available");
+    const source = sources.find((candidate) => candidate.display_id === String(cursorDisplay.id));
+    if (!source) throw new Error("The selected display source is unavailable. Screen capture was stopped.");
+    await checkDisplayPrivacy(cursorDisplay.id);
     return { id: source.id, name: source.name, thumbnail: source.thumbnail.toDataURL() };
+  });
+  ipcMain.handle("ren:screen-privacy-status", (event) => {
+    requireMainRenderer(event);
+    return screenPrivacySettings();
+  });
+  ipcMain.handle("ren:screen-privacy-save", (event, excludedApps: unknown) => {
+    requireMainRenderer(event);
+    return saveScreenPrivacySettings(excludedApps);
+  });
+  ipcMain.handle("ren:screen-privacy-visible-apps", async (event) => {
+    requireMainRenderer(event);
+    const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    const apps = await visiblePrivacyApps(inputScriptPath(), display.bounds);
+    return apps.map((item) => ({ ...item, protectedByDefault: blockedCaptureApp([item], []) !== null }));
   });
   ipcMain.handle("ren:capture-context", async (event, keepVisual: unknown, question: unknown) => {
     requireMainRenderer(event);
     if (voicePaused) throw new Error("Ren is paused. Resume it before asking.");
     if (screenCaptureBusy) throw new Error("Ren is already capturing the screen. Try again.");
+    const { display, pointer } = cursorDisplayContext();
+    await checkDisplayPrivacy(display.id);
+    if (screenCaptureBusy) throw new Error("Ren is already capturing the screen. Try again.");
     screenCaptureBusy = true;
     const generation = ++visualGeneration;
-    const { display, pointer } = cursorDisplayContext();
     const preservedVisual = keepVisual === true && lastVisualLesson?.displayId === display.id ? lastVisualLesson : null;
     const showDuringAnswer = preservedVisual && typeof question === "string" && question.length <= 5000
       && likelyVisualFollowUp(question, preservedVisual.lesson.title, preservedVisual.lesson.parts.map((part) => part.label));
@@ -622,7 +652,8 @@ app.whenReady().then(() => {
         }
       }
       if (!captureSession.isCurrent(contextToken)) throw new Error("The screen changed during capture. Ask again.");
-      lastCaptureData = { token: contextToken, generation, frames, pointer, focus: focus?.bounds, firstSample: motionSample(first), secondSample: motionSample(second ?? first), dynamicContent: !!second && hasMeaningfulMotion(motionSample(first), motionSample(second)), thumbnailSize };
+      await checkDisplayPrivacy(display.id);
+      lastCaptureData = { token: contextToken, displayId: display.id, generation, frames, pointer, focus: focus?.bounds, firstSample: motionSample(first), secondSample: motionSample(second ?? first), dynamicContent: !!second && hasMeaningfulMotion(motionSample(first), motionSample(second)), thumbnailSize };
       setTimeout(() => {
         if (lastCaptureData?.token === contextToken) { lastCaptureData = null; captureSession.invalidate(); pendingVisualDecision = false; }
       }, 90_000).unref();
@@ -653,6 +684,7 @@ app.whenReady().then(() => {
       lastCaptureData = null;
       const display = screen.getAllDisplays().find((item) => item.id === displayId);
       if (!display) throw new Error("The display changed. Ask again.");
+      await checkDisplayPrivacy(displayId);
       if (process.platform !== "darwin") throw new Error("App control is currently available on macOS only.");
       if (!systemPreferences.isTrustedAccessibilityClient(false)) throw new Error("Enable Accessibility for Ren in macOS Settings to let it click and type in other apps.");
       const credentials = await visionCredentials();
@@ -668,7 +700,7 @@ app.whenReady().then(() => {
       const mainWasVisible = Boolean(mainWindow?.isVisible());
       mainWindow?.hide();
       overlayWindow?.hide();
-      const script = app.isPackaged ? join(process.resourcesPath, "ren-input.swift") : join(currentDirectory, "..", "scripts", "ren-input.swift");
+      const script = inputScriptPath();
       let image = captured.frames[0];
       let firstSample = captured.firstSample;
       let secondSample = captured.secondSample;
@@ -680,6 +712,7 @@ app.whenReady().then(() => {
         await new Promise((resolve) => setTimeout(resolve, 160));
         const targetApp = await readComputerTarget(script, task, display.bounds, controller.signal);
         await activateComputerTarget(script, targetApp, display.bounds, controller.signal);
+        await checkDisplayPrivacy(displayId);
         const initialScreen = await captureDisplay(displayId, captured.thumbnailSize);
         if (!initialScreen) throw new Error("Ren could not view the requested app after bringing it forward.");
         image = initialScreen.toDataURL();
@@ -689,6 +722,7 @@ app.whenReady().then(() => {
         for (let step = 0; step < 24; step++) {
           if (controller.signal.aborted || voicePaused) throw new Error("Ren stopped operating the app.");
           if (!screen.getAllDisplays().some((item) => item.id === displayId && JSON.stringify(item.bounds) === JSON.stringify(display.bounds))) throw new Error("The display changed during this task.");
+          await checkDisplayPrivacy(displayId);
           const action = await planComputerAction(task, image, actions, credentials, controller.signal);
           await activateComputerTarget(script, targetApp, display.bounds, controller.signal);
           const beforeAction = await captureDisplay(displayId, captured.thumbnailSize);
@@ -714,6 +748,7 @@ app.whenReady().then(() => {
             await new Promise((resolve) => setTimeout(resolve, 350));
           }
           actions.push(action);
+          await checkDisplayPrivacy(displayId);
           const next = await captureDisplay(displayId, captured.thumbnailSize);
           if (!next) throw new Error("Ren could not verify the screen after acting.");
           const nextImage = next.toDataURL();
@@ -765,6 +800,7 @@ app.whenReady().then(() => {
     const askController = new AbortController();
     activeAskRequest = { token: value.contextToken, controller: askController };
     try {
+    await checkDisplayPrivacy(displayId);
     const pointer = capture.pointer;
     const focus = capture.focus;
     const focusHint = focus
