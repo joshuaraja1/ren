@@ -12,7 +12,8 @@ const defaultBundles = new Set([
   "com.1password.1password", "com.agilebits.onepassword7", "com.agilebits.onepassword-osx",
   "com.bitwarden.desktop", "org.keepassxc.keepassxc", "com.apple.Passwords",
 ]);
-const defaultNames = /^(?:1password|bitwarden|dashlane|keepassxc|lastpass|passwords|proton pass)$/i;
+const defaultNames = /^(?:1password|bitwarden|dashlane|enpass|keeper|keeperpasswordmanager|keepassxc|lastpass|nordpass|passwords|protonpass|roboform)$/i;
+const normalizedAppName = (name: string) => name.trim().replace(/\.exe$/i, "").replace(/[\s_-]+/g, "");
 
 export type PrivacyApp = { bundle: string; name: string };
 export type ScreenPrivacySettings = { excludedApps: string[] };
@@ -28,7 +29,7 @@ export function blockedCaptureApp(windows: PrivacyApp[], userExcluded: string[])
   const excluded = new Set(userExcluded);
   for (const item of windows) {
     if (!item || typeof item.name !== "string" || !validBundle(item.bundle)) throw new Error("Ren could not identify a visible window. Screen capture was stopped.");
-    if (defaultBundles.has(item.bundle) || defaultNames.test(item.name.trim()) || excluded.has(item.bundle)) return item;
+    if (defaultBundles.has(item.bundle) || defaultNames.test(normalizedAppName(item.name)) || excluded.has(item.bundle)) return item;
   }
   return null;
 }
@@ -64,10 +65,19 @@ export function parsePrivacyInventory(stdout: string): PrivacyApp[] {
   } catch { throw new Error("Ren could not identify a visible window. Screen capture was stopped."); }
 }
 
+export function privacyInventoryInvocation(path: string, bounds: Bounds): { command: string; args: string[] } {
+  const request = JSON.stringify({ action: "privacy-inventory", screenBounds: bounds });
+  if (path.endsWith(".ps1")) return { command: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", path] };
+  return path.endsWith(".swift")
+    ? { command: "/usr/bin/swift", args: [path, request] }
+    : { command: path, args: [request] };
+}
+
 export async function visiblePrivacyApps(scriptPath: string, bounds: Bounds): Promise<PrivacyApp[]> {
-  if (process.platform !== "darwin") throw new Error("Screen privacy checks are not yet supported on this platform.");
+  if (process.platform !== "darwin" && process.platform !== "win32") throw new Error("Screen privacy checks are not yet supported on this platform.");
   try {
-    const { stdout } = await execFileAsync("/usr/bin/swift", [scriptPath, JSON.stringify({ action: "privacy-inventory", screenBounds: bounds })], { timeout: 15_000, maxBuffer: 100_000 });
+    const { command, args } = privacyInventoryInvocation(scriptPath, bounds);
+    const { stdout } = await execFileAsync(command, args, { timeout: 15_000, maxBuffer: 100_000 });
     return parsePrivacyInventory(stdout);
   } catch (error) {
     if (error instanceof Error && /could not (inspect|identify)/i.test(error.message)) throw error;

@@ -8,10 +8,11 @@ for 14 days as `ren-web-preview` for design review.
 
 ## Staging
 
-Every merge to `main` packages unsigned macOS, Windows, and Linux artifacts on
+Every merge to `main` packages unsigned macOS arm64 and x64, Windows x64, and Linux x64 artifacts on
 native GitHub runners. Artifacts are retained for 14 days and are for internal
 testing only. They are not a public release and operating systems may warn about
-their missing signature.
+their missing signature. macOS staging also checks that the bundled native
+input helper exists, is executable, and has a valid code signature.
 On macOS, unsigned rebuilds do not have a stable identity for Screen Recording
 and Keychain permission testing. Use a locally signed `npm run pack` build with
 a Developer ID certificate for those checks. Verify that `codesign -dv
@@ -47,9 +48,9 @@ npm run dist:staging
 ## Nonpublishing release candidate
 
 The manual **Desktop release candidate** workflow runs only from `main` and
-builds macOS, Windows, and Linux packages on native runners. It uploads review artifacts named by source commit for 30 days and
+builds macOS arm64 and x64, Windows x64, and Linux x64 packages on native runners. It uploads review artifacts named by source commit and macOS architecture for 30 days and
 does not publish a GitHub Release or update feed. It fails if a required
-signature or macOS Gatekeeper check fails. Each runner writes and verifies a
+signature, bundled macOS input-helper signature, or macOS Gatekeeper check fails. Each runner writes and verifies a
 `SHA256SUMS` manifest; GitHub attests the package files with build provenance.
 Run this workflow only from the exact source commit proposed for release, then
 verify downloaded packages against the manifest and attestation before
@@ -76,11 +77,36 @@ package to its build workflow and source commit.
 These candidate artifacts expire and are **not** a rollback archive. Before a
 public release, retain both the new and previous signed installers, their
 checksums, and their attestations in a durable versioned release location.
-Test a rollback on a clean account and an account upgraded from the previous
-version, including settings and saved-key compatibility. A manual rollback
-would reinstall the previous verified package; this has not yet been tested.
-Do not advertise automatic updates until an update feed is signed and a
-failed-update recovery path has passed an end-to-end test.
+
+### Offline signed release index and rollback check
+
+`scripts/release-index.mjs` supports an offline signing and verification dry
+run. Its Ed25519 signature covers the release version, platform, architecture,
+source commit, complete package set, and SHA-256 of each package. Use a separate
+release metadata key; keep its **private** key outside this repository and CI
+logs. Distribute and pin the **public** key's SHA-256 fingerprint through a
+trusted channel before relying on any downloaded index. The verifier requires
+that trusted fingerprint and rejects package changes, extra or missing files,
+wrong signatures, and a rollback target that is not older or is for another
+platform or architecture.
+
+```bash
+node scripts/release-index.mjs sign <version-directory> <version> <darwin|win32|linux> <arm64|x64> <source-commit> <private-key-path>
+node scripts/release-index.mjs verify <version-directory> <public-key-path> <trusted-public-key-sha256>
+node scripts/release-index.mjs update <current-version-directory> <next-version-directory> <public-key-path> <trusted-public-key-sha256>
+node scripts/release-index.mjs rollback <current-version-directory> <previous-version-directory> <public-key-path> <trusted-public-key-sha256>
+```
+
+The update and rollback commands print verified paths for manual review. They do **not**
+install, downgrade, modify user data, fetch updates, or trust a key merely
+because the downloaded archive supplies it. The test suite uses temporary keys
+and fake packages to exercise the mechanism without publishing or using
+production credentials. A real rollback still needs both signed installer
+versions in durable storage, an independently trusted metadata key, and clean
+and upgraded account tests of installer behavior, settings, and saved keys.
+There is no production update feed or automatic updater yet. Do not advertise
+automatic updates until signed feed delivery and failed-update recovery pass an
+end-to-end test.
 
 ## Production release gate
 

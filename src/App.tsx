@@ -180,7 +180,7 @@ export function App() {
         awaitingFollowUpRef.current = false;
         showVoiceError(input.error);
       }
-    } else if (input.transcript?.trim()) void finishNativeDictation();
+    } else if (input.transcript?.trim()) void finishNativeDictation(input.transcript);
   }), []);
 
   useEffect(() => {
@@ -239,7 +239,14 @@ export function App() {
                   break;
                 }
               }
-            } catch { setError("Local wake engine stopped. Click Ren to ask."); }
+            } catch {
+              // A failed native/IPC wake engine must not retry on every audio
+              // callback. That can flood the renderer while the mic is live.
+              wakeQueue.length = 0;
+              nativeWakeRef.current = false;
+              void window.ren?.wakeStop();
+              setError("Local wake engine stopped. Click Ren to ask.");
+            }
             finally { drainingWake = false; }
           };
           let wasAwaitingFollowUp = false;
@@ -643,7 +650,7 @@ export function App() {
     }
   }
 
-  async function finishNativeDictation() {
+  async function finishNativeDictation(providerTranscript?: string) {
     if (!dictationActiveRef.current || !window.ren) return;
     const session = dictationSessionRef.current;
     const automatic = automaticDictationRef.current;
@@ -659,7 +666,12 @@ export function App() {
     try {
       await feedChainRef.current;
       if (session !== dictationSessionRef.current) return;
-      const rawTranscript = (await window.ren.speechFinish()).trim();
+      // Flux can send EndOfTurn and then close its socket before the renderer's
+      // finish IPC arrives. Keep the final transcript delivered with the event.
+      let finishedTranscript = "";
+      try { finishedTranscript = (await window.ren.speechFinish()).trim(); }
+      catch (reason) { if (!providerTranscript?.trim()) throw reason; }
+      const rawTranscript = finishedTranscript || providerTranscript?.trim() || "";
       if (session !== dictationSessionRef.current) return;
       traceVoice(rawTranscript ? "transcript_ready" : "transcript_empty");
       const confirmedQuestion = wakeCandidate ? confirmedWakeQuestion(rawTranscript) : null;

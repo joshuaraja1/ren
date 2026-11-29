@@ -100,10 +100,13 @@ function sendOverlayIllustration(value: Illustration | null) {
 const collapsedSize = { width: 190, height: 38 };
 const expandedSize = { width: 475, height: 620 };
 const inputScriptPath = () => app.isPackaged ? join(process.resourcesPath, "ren-input.swift") : join(currentDirectory, "..", "scripts", "ren-input.swift");
+const privacyInputPath = () => process.platform === "win32"
+  ? app.isPackaged ? join(process.resourcesPath, "ren-privacy-windows.ps1") : join(currentDirectory, "..", "scripts", "ren-privacy-windows.ps1")
+  : app.isPackaged ? join(process.resourcesPath, "ren-input-helper") : inputScriptPath();
 async function checkDisplayPrivacy(displayId: number) {
   const display = screen.getAllDisplays().find((item) => item.id === displayId);
   if (!display) throw new Error("The display changed. Screen capture was stopped.");
-  await assertScreenPrivacy(inputScriptPath(), display.bounds);
+  await assertScreenPrivacy(privacyInputPath(), display.bounds);
 }
 
 function onboardingMarkerPath() { return join(app.getPath("userData"), "onboarding-complete"); }
@@ -595,7 +598,7 @@ app.whenReady().then(() => {
   ipcMain.handle("ren:screen-privacy-visible-apps", async (event) => {
     requireMainRenderer(event);
     const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-    const apps = await visiblePrivacyApps(inputScriptPath(), display.bounds);
+    const apps = await visiblePrivacyApps(privacyInputPath(), display.bounds);
     return apps.map((item) => ({ ...item, protectedByDefault: blockedCaptureApp([item], []) !== null }));
   });
   ipcMain.handle("ren:capture-context", async (event, keepVisual: unknown, question: unknown) => {

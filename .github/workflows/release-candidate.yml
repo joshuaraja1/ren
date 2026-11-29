@@ -9,9 +9,17 @@ permissions:
 
 jobs:
   macos:
-    name: Signed and notarized macOS candidate
+    name: Signed and notarized macOS ${{ matrix.arch }} candidate
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-latest
+          - arch: x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -44,6 +52,13 @@ jobs:
           app_path=$(find release -maxdepth 3 -type d -name Ren.app -print -quit)
           test -n "$app_path"
           codesign --verify --deep --strict "$app_path"
+          helper="$app_path/Contents/Resources/ren-input-helper"
+          test -x "$helper"
+          codesign --verify --strict "$helper"
+          app_team=$(codesign -dv "$app_path" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+          helper_team=$(codesign -dv "$helper" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+          test -n "$app_team"
+          test "$app_team" = "$helper_team"
           xcrun stapler validate "$app_path"
           spctl --assess --type execute --verbose "$app_path"
       - run: node scripts/release-checksums.mjs create release
@@ -55,7 +70,7 @@ jobs:
             release/*.zip
       - uses: actions/upload-artifact@v7
         with:
-          name: ren-macos-candidate-${{ github.sha }}
+          name: ren-macos-${{ matrix.arch }}-candidate-${{ github.sha }}
           path: |
             release/*.dmg
             release/*.zip
@@ -96,7 +111,11 @@ jobs:
         shell: pwsh
         run: |
           $packages = @(Get-ChildItem release -Filter *.exe)
-          if ($packages.Count -eq 0) { throw 'No Windows executable packages were built' }
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          foreach ($flavor in @('setup', 'portable')) {
+            $path = "release/Ren-$version-win-x64-$flavor.exe"
+            if (-not (Test-Path $path)) { throw "Missing Windows $flavor package: $path" }
+          }
           foreach ($package in $packages) {
             $signature = Get-AuthenticodeSignature $package.FullName
             if ($signature.Status -ne 'Valid') { throw "Invalid signature: $($package.Name) ($($signature.Status))" }

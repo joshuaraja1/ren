@@ -384,7 +384,7 @@ describe("Ren voice interface", () => {
     }
   });
 
-  it("captures microphone audio and answers a provider-ended turn when wake-word startup fails", async () => {
+  it.each(["empty", "failed"])("answers a provider-ended turn when speech finish is %s", async (finishResult) => {
     let activate: (() => void) | undefined;
     let input: ((value: { transcript?: string; error?: string }) => void) | undefined;
     let processAudio: ((event: { inputBuffer: { getChannelData(channel: number): Float32Array } }) => void) | null = null;
@@ -404,13 +404,17 @@ describe("Ren voice interface", () => {
     Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } });
     const speechStart = vi.fn(async () => true);
     const speechFeed = vi.fn(async () => true);
+    const speechFinish = vi.fn(async () => {
+      if (finishResult === "failed") throw new Error("Speech socket closed");
+      return "";
+    });
     const ask = vi.fn(async () => new Promise<never>(() => {}));
     window.ren = {
       platform: "darwin",
       permissionStatus: async () => ({ ready: true, microphone: "granted", screen: "granted", interaction: "granted" }),
       primarySource: async () => ({ id: "screen", name: "Main display", thumbnail: "" }),
       wakeAvailable: async () => true, wakeStart: async () => false, wakeStop: async () => {},
-      speechAvailable: async () => true, speechStart, speechFeed, speechStop: async () => {}, speechFinish: async () => "How does this work?",
+      speechAvailable: async () => true, speechStart, speechFeed, speechStop: async () => {}, speechFinish,
       onActivateVoice: (listener: () => void) => { activate = listener; return () => { activate = undefined; }; },
       onFocusSelection: () => () => {},
       onSpeechInput: (listener: typeof input) => { input = listener; return () => { input = undefined; }; },
@@ -426,6 +430,7 @@ describe("Ren voice interface", () => {
       await waitFor(() => expect(speechFeed).toHaveBeenCalledOnce());
       act(() => input?.({ transcript: "How does this work?" }));
       await waitFor(() => expect(ask).toHaveBeenCalledWith(expect.objectContaining({ question: "How does this work?" })));
+      expect(speechFinish).toHaveBeenCalledOnce();
       speechStart.mockResolvedValueOnce(false);
       act(() => activate?.());
       await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Deepgram dictation could not start"));

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({ directory: "" }));
 vi.mock("electron", () => ({ app: { getPath: () => state.directory } }));
-import { blockedCaptureApp, parseExcludedApps, parsePrivacyInventory, saveScreenPrivacySettings, screenPrivacySettings } from "./screen-privacy.js";
+import { blockedCaptureApp, parseExcludedApps, parsePrivacyInventory, privacyInventoryInvocation, saveScreenPrivacySettings, screenPrivacySettings } from "./screen-privacy.js";
 
 afterEach(async () => {
   if (state.directory) await rm(state.directory, { recursive: true, force: true });
@@ -20,6 +20,8 @@ describe("screen capture privacy", () => {
       { bundle: "com.1password.1password", name: "1Password" },
     ], [])).toEqual({ bundle: "com.1password.1password", name: "1Password" });
     expect(blockedCaptureApp([{ bundle: "com.unknown.vault", name: "Bitwarden" }], [])).not.toBeNull();
+    expect(blockedCaptureApp([{ bundle: "win32.1password", name: "1Password.exe" }], [])).not.toBeNull();
+    expect(blockedCaptureApp([{ bundle: "win32.protonpass", name: "Proton Pass" }], [])).not.toBeNull();
   });
 
   it("blocks user-protected apps and refuses unknown ownership", () => {
@@ -42,5 +44,21 @@ describe("screen capture privacy", () => {
     expect(parsePrivacyInventory('REN_PRIVACY_INVENTORY:[{"bundle":"com.apple.Safari","name":"Safari"}]\n')).toEqual([{ bundle: "com.apple.Safari", name: "Safari" }]);
     expect(() => parsePrivacyInventory("" )).toThrow(/inspect visible windows/);
     expect(() => parsePrivacyInventory('REN_PRIVACY_INVENTORY:[{"bundle":"","name":"Unknown"}]')).toThrow(/identify a visible window/);
+  });
+
+  it("uses a packaged binary directly and retains the script in development", () => {
+    const bounds = { x: 0, y: 0, width: 100, height: 100 };
+    expect(privacyInventoryInvocation("/app/Resources/ren-input-helper", bounds)).toEqual({
+      command: "/app/Resources/ren-input-helper",
+      args: [JSON.stringify({ action: "privacy-inventory", screenBounds: bounds })],
+    });
+    expect(privacyInventoryInvocation("/project/scripts/ren-input.swift", bounds)).toEqual({
+      command: "/usr/bin/swift",
+      args: ["/project/scripts/ren-input.swift", JSON.stringify({ action: "privacy-inventory", screenBounds: bounds })],
+    });
+    expect(privacyInventoryInvocation("C:\\Ren\\ren-privacy-windows.ps1", bounds)).toEqual({
+      command: "powershell.exe",
+      args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "C:\\Ren\\ren-privacy-windows.ps1"],
+    });
   });
 });

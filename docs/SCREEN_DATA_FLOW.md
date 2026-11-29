@@ -17,15 +17,17 @@ continuous background video stream. Captures are held in memory for the active
 request and short follow-up paths; they are not saved as a recording by Ren.
 
 Before a macOS screen capture, Ren checks visible window owners on the selected
-display. It blocks common password managers and apps selected in Screen Privacy
-settings. It rechecks before sending captured context and before later image
-generation from a saved lesson. A failed or unavailable window inventory blocks
-capture. Windows and Linux do not yet have a native window inventory and screen
-capture currently fails closed there.
+display. On Windows, a bundled helper enumerates visible top-level windows across
+all displays and resolves their process names. Both paths block common password
+managers and apps selected in Screen Privacy settings. Ren rechecks before
+sending captured context and before later image generation from a saved lesson.
+A failed or unavailable window inventory blocks capture. The Windows path still
+needs CI execution and physical privacy QA. Linux screen capture currently fails
+closed because Ren has no reliable native window inventory there.
 
 This check protects whole app windows. It cannot identify a password, private
 browser tab, or sensitive field inside an otherwise allowed app. Browser
 extensions and private content inside allowed apps need separate detection or
-user controls before a public privacy claim. The current interpreted Swift
-inventory also adds noticeable latency and requires a packaged signed helper
-and physical QA before release.
+user controls before a public privacy claim. Packaged macOS builds use a compiled
+and signed window helper; its packaged signature and behavior still need CI and
+physical QA before release.

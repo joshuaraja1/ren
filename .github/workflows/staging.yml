@@ -38,8 +38,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: macOS
+          - name: macOS-arm64
             os: macos-latest
+          - name: macOS-x64
+            os: macos-15-intel
           - name: Windows
             os: windows-latest
           - name: Linux
@@ -59,6 +61,41 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libx11-dev libxrandr-dev libxtst-dev libxt-dev libxext-dev
       - run: npm ci
       - run: npm run dist:staging
+      - name: Verify packaged macOS input helper
+        if: runner.os == 'macOS'
+        run: |
+          app_path=$(find release -maxdepth 3 -type d -name Ren.app -print -quit)
+          test -n "$app_path"
+          helper="$app_path/Contents/Resources/ren-input-helper"
+          test -x "$helper"
+          codesign --verify --strict "$helper"
+      - name: Verify both Windows distributions exist
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          foreach ($flavor in @('setup', 'portable')) {
+            $path = "release/Ren-$version-win-x64-$flavor.exe"
+            if (-not (Test-Path $path)) { throw "Missing Windows $flavor package: $path" }
+          }
+      - name: Smoke-test packaged Windows privacy inventory
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $script = 'release/win-unpacked/resources/ren-privacy-windows.ps1'
+          if (-not (Test-Path $script)) { throw "Missing packaged privacy helper: $script" }
+          $outputLines = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script
+          if ($LASTEXITCODE -ne 0) { throw "Packaged privacy helper failed: $LASTEXITCODE" }
+          $line = @($outputLines) | Where-Object { $_.StartsWith('REN_PRIVACY_INVENTORY:') } | Select-Object -First 1
+          if (-not $line) { throw 'Packaged privacy helper omitted its inventory' }
+          $json = $line.Substring('REN_PRIVACY_INVENTORY:'.Length)
+          if (-not $json.StartsWith('[')) { throw 'Packaged privacy inventory is not an array' }
+          $apps = ConvertFrom-Json -InputObject $json -ErrorAction Stop
+          if ($json -ne '[]') {
+            foreach ($app in @($apps)) {
+              if ($null -eq $app.bundle -or $null -eq $app.name) { throw 'Malformed packaged privacy inventory entry' }
+            }
+          }
       - uses: actions/upload-artifact@v7
         with:
           name: ren-${{ matrix.name }}-staging

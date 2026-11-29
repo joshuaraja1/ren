@@ -1,0 +1,68 @@
+import { createHash, generateKeyPairSync } from "node:crypto";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { afterEach, expect, it } from "vitest";
+
+const script = resolve("scripts/release-index.mjs");
+const roots: string[] = [];
+afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+
+it("verifies signed packages and selects only an older matching release for manual rollback", () => {
+  const root = mkdtempSync(join(tmpdir(), "ren-release-index-"));
+  roots.push(root);
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const publicPath = join(root, "release.pub");
+  const privatePath = join(root, "release.key");
+  writeFileSync(publicPath, publicKey.export({ type: "spki", format: "pem" }));
+  writeFileSync(privatePath, privateKey.export({ type: "pkcs8", format: "pem" }));
+  const fingerprint = createHash("sha256").update(readFileSync(publicPath)).digest("hex");
+  const old = join(root, "old"), current = join(root, "current");
+  mkdirSync(old); mkdirSync(current);
+  writeFileSync(join(old, "Ren-0.1.0-win-x64-setup.exe"), "old package");
+  writeFileSync(join(current, "Ren-0.2.0-win-x64-setup.exe"), "current package");
+  const run = (...args: string[]) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
+  const commit = "a".repeat(40);
+  expect(run("sign", old, "0.1.0", "win32", "x64", commit, privatePath).status).toBe(0);
+  expect(run("sign", current, "0.2.0", "win32", "x64", commit, privatePath).status).toBe(0);
+  expect(run("verify", old, publicPath, fingerprint).status).toBe(0);
+  const rollback = run("rollback", current, old, publicPath, fingerprint);
+  expect(rollback.status).toBe(0);
+  expect(JSON.parse(rollback.stdout).verifiedPackages).toEqual([join(old, "Ren-0.1.0-win-x64-setup.exe")]);
+  expect(run("update", old, current, publicPath, fingerprint).status).toBe(0);
+  expect(run("update", current, old, publicPath, fingerprint).status).not.toBe(0);
+  expect(run("rollback", old, current, publicPath, fingerprint).status).not.toBe(0);
+  expect(run("verify", old, publicPath, "b".repeat(64)).status).not.toBe(0);
+  writeFileSync(join(old, "extra.exe"), "unexpected");
+  expect(run("verify", old, publicPath, fingerprint).status).not.toBe(0);
+  rmSync(join(old, "extra.exe"));
+  const signaturePath = join(old, "release-index.sig");
+  const signature = readFileSync(signaturePath, "utf8");
+  writeFileSync(signaturePath, `${signature[0] === "a" ? "b" : "a"}${signature.slice(1)}`);
+  expect(run("verify", old, publicPath, fingerprint).status).not.toBe(0);
+  writeFileSync(signaturePath, signature);
+  writeFileSync(join(old, "Ren-0.1.0-win-x64-setup.exe"), "tampered");
+  expect(run("verify", old, publicPath, fingerprint).status).not.toBe(0);
+  expect(run("rollback", current, old, publicPath, fingerprint).status).not.toBe(0);
+});
+
+it("orders large version components without losing integer precision", () => {
+  const root = mkdtempSync(join(tmpdir(), "ren-release-large-version-"));
+  roots.push(root);
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const publicPath = join(root, "public.pem"), privatePath = join(root, "private.pem");
+  writeFileSync(publicPath, publicKey.export({ type: "spki", format: "pem" }));
+  writeFileSync(privatePath, privateKey.export({ type: "pkcs8", format: "pem" }));
+  const fingerprint = createHash("sha256").update(readFileSync(publicPath)).digest("hex");
+  const old = join(root, "old"), current = join(root, "current");
+  mkdirSync(old); mkdirSync(current);
+  writeFileSync(join(old, "old.deb"), "old");
+  writeFileSync(join(current, "current.deb"), "current");
+  const run = (...args: string[]) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
+  const commit = "a".repeat(40);
+  expect(run("sign", old, "9007199254740992.0.0", "linux", "x64", commit, privatePath).status).toBe(0);
+  expect(run("sign", current, "9007199254740993.0.0", "linux", "x64", commit, privatePath).status).toBe(0);
+  expect(run("update", old, current, publicPath, fingerprint).status).toBe(0);
+  expect(run("rollback", current, old, publicPath, fingerprint).status).toBe(0);
+});

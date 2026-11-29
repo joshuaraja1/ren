@@ -67,6 +67,7 @@ function makeHarness(transcripts: string[], ask: RenBridge["ask"]) {
   const speechFeed = vi.fn(async (_samples: number[]) => true);
   const speechFinish = vi.fn(async () => transcripts.shift() ?? "");
   const wakeFeed = vi.fn(async (_samples: number[]) => false);
+  const wakeStop = vi.fn(async () => {});
   const voiceDiagnostic = vi.fn();
   const speechStop = vi.fn(async () => {});
   const cancelSpeech = vi.fn(async () => true);
@@ -86,7 +87,7 @@ function makeHarness(transcripts: string[], ask: RenBridge["ask"]) {
     primarySource: async () => ({ id: "screen", name: "Main display", thumbnail: "" }),
     wakeAvailable: async () => true,
     wakeStart: async () => true,
-    wakeStop: async () => {},
+    wakeStop,
     wakeFeed,
     voiceDiagnostic,
     speechAvailable: async () => true,
@@ -107,7 +108,7 @@ function makeHarness(transcripts: string[], ask: RenBridge["ask"]) {
 
   return {
     renderApp: () => render(<App />),
-    speechStart, speechFeed, speechStop, speechFinish, wakeFeed, voiceDiagnostic, cancelSpeech, cancelAsk, speak, captureContext, stoppedSources, audioSources,
+    speechStart, speechFeed, speechStop, speechFinish, wakeFeed, wakeStop, voiceDiagnostic, cancelSpeech, cancelAsk, speak, captureContext, stoppedSources, audioSources,
     startAgentJob, cancelAgentJob, runningJob,
     get processAudio() { return processAudio; },
     get speechData() { return speechData; },
@@ -133,6 +134,19 @@ afterEach(() => {
 });
 
 describe("voice interruption and follow-ups", () => {
+  it("stops retrying the wake engine after a native feed failure", async () => {
+    const ask = vi.fn(async () => response("unused"));
+    const harness = makeHarness([], ask as RenBridge["ask"]);
+    harness.wakeFeed.mockRejectedValueOnce(new Error("Native wake engine closed"));
+    harness.renderApp();
+    await waitFor(() => expect(harness.processAudio).toBeTypeOf("function"));
+    harness.feedFrames(1);
+    await waitFor(() => expect(harness.wakeStop).toHaveBeenCalled());
+    harness.feedFrames(12);
+    expect(harness.wakeFeed).toHaveBeenCalledTimes(1);
+    expect(ask).not.toHaveBeenCalled();
+  });
+
   it("hears Hey Ren stop while speaking and cancels playback before it finishes", async () => {
     let now = 10_000;
     vi.spyOn(Date, "now").mockImplementation(() => now);
