@@ -49,7 +49,9 @@ and act, not silently take control of their computer.
   specialized tool.
 - Ren's own overlay windows are hidden from captures.
 - Password-manager and user-configured app exclusions are required before a
-  public release; they are not implemented in the current prototype.
+  public release. The macOS prototype blocks capture when those apps have a
+  visible window on the selected display. Windows and Linux still need native
+  window inventory and physical privacy QA before public release.
 
 ### R3. Multimodal conversation
 
