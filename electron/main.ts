@@ -946,6 +946,9 @@ app.whenReady().then(() => {
       }
       if (voicePaused || pauseEpoch !== voicePauseEpoch) throw new Error("Ren was paused before drawing began.");
       if (lastVisualLesson !== visual) throw new Error("The lesson changed before image generation began.");
+      // The lesson and optional object crop came from a prior screen capture.
+      // Recheck exclusions before either leaves the device for image creation.
+      await checkDisplayPrivacy(visual.displayId);
       imageRequestedFor = visual.lesson;
       const controller = new AbortController();
       imageRenderAbort = controller;
