@@ -122,6 +122,12 @@
         "portable"
       ]
     },
+    "nsis": {
+      "artifactName": "Ren-${version}-${os}-${arch}-setup.${ext}"
+    },
+    "portable": {
+      "artifactName": "Ren-${version}-${os}-${arch}-portable.${ext}"
+    },
     "linux": {
       "category": "Education",
       "icon": "build/icon.png",
