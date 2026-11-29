@@ -10,8 +10,13 @@ export function targetRequestForAction(question: string, history: { role: "user"
     || /\b(?:text|search|chat)\s*box\b|\b(?:input|comment)\s*field\b/i.test(text)
     || /\b(?:in|using)\s+(?:the|my)\s+[A-Z][\w.+-]{2,}\b/.test(text);
   if (namesTarget(question)) return question;
-  const previousUser = [...history].reverse().find((turn) => turn.role === "user");
-  return previousUser && wantsComputerExecution(previousUser.content) && namesTarget(previousUser.content) ? previousUser.content : question;
+  for (let index = history.length - 1; index >= 0; index--) {
+    const turn = history[index];
+    if (turn.role !== "user") continue;
+    if (!wantsComputerExecution(turn.content)) break;
+    if (namesTarget(turn.content)) return turn.content;
+  }
+  return question;
 }
 
 export function wantsComputerExecution(question: string, history: { role: "user" | "assistant"; content: string }[] = []): boolean {

@@ -113,6 +113,11 @@ describe("computer action boundary", () => {
     ])).toBe("com.apple.Safari");
     expect(targetRequestForAction("Type this in TextEdit", history)).toBe("Type this in TextEdit");
     expect(targetRequestForAction("Type this in the Chrome browser", history)).toBe("Type this in the Chrome browser");
+    expect(targetRequestForAction("Type thanks", [
+      ...history,
+      { role: "user", content: "Type hello, how are you?" },
+      { role: "assistant", content: "I typed that." },
+    ])).toBe(history[0].content);
     expect(targetRequestForAction("Type hello", [
       ...history, { role: "user", content: "What is on my screen?" },
     ])).toBe("Type hello");
