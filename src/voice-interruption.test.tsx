@@ -314,6 +314,8 @@ describe("voice interruption and follow-ups", () => {
     now += 2_100;
     harness.silence();
     await waitFor(() => expect(harness.speak).toHaveBeenCalledOnce());
+    // A long spoken answer must not consume the follow-up window.
+    now += 20_000;
     const [firstSpeechID] = harness.speak.mock.calls[0];
     act(() => { harness.speechData?.({ id: firstSpeechID, chunk: btoa("\0".repeat(4096)), done: true }); });
     act(() => { harness.audioSources[0].onended?.(); });
@@ -326,6 +328,10 @@ describe("voice interruption and follow-ups", () => {
     now += 350;
     harness.feedFrames(5);
     await waitFor(() => expect(harness.speechStart).toHaveBeenCalledTimes(2));
+    const followUpStages = harness.voiceDiagnostic.mock.calls;
+    const detected = followUpStages.find(([stage]) => stage === "followup_voice_detected");
+    expect(detected).toBeDefined();
+    expect(followUpStages.filter(([stage, requestId]) => stage === "dictation_started" && requestId === detected?.[1])).toHaveLength(1);
     expect(harness.wakeFeed).toHaveBeenCalledOnce();
     now += 2_100;
     harness.silence();
@@ -341,6 +347,7 @@ describe("voice interruption and follow-ups", () => {
     act(() => { harness.audioSources[1].onended?.(); });
     await waitFor(() => expect(sessionTimeouts).toHaveLength(2));
     act(() => { sessionTimeouts[1](); });
+    expect(harness.voiceDiagnostic.mock.calls.map(([stage]) => stage)).toContain("followup_expired");
     expect(screen.getByRole("button", { name: /start speaking to ren/i })).toHaveTextContent("Ready");
     harness.feedFrames(5);
     expect(harness.speechStart).toHaveBeenCalledTimes(2);

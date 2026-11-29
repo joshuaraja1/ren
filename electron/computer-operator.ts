@@ -6,6 +6,7 @@ import { mentionsNamedTarget } from "./computer-intent.js";
 
 const execFileAsync = promisify(execFile);
 const blockedApps = new Set(["ai.ren.teacher", "com.openai.codex", "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "org.alacritty", "com.apple.systempreferences"]);
+const browsers = new Set(["com.apple.Safari", "com.google.Chrome", "com.microsoft.edgemac", "org.mozilla.firefox", "com.brave.Browser", "company.thebrowser.Browser"]);
 type Point = { x: number; y: number };
 export type ComputerAction =
   | { action: "click"; x: number; y: number }
@@ -48,6 +49,13 @@ export function nativeAction(action: ComputerAction, bounds: Bounds): object {
   if (action.action === "type") return action;
   if (action.action === "key") return action;
   throw new Error("There is no input event for that action.");
+}
+
+export function computerInputInvocation(path: string, request: object): { command: string; args: string[] } {
+  const payload = JSON.stringify(request);
+  return path.endsWith(".swift")
+    ? { command: "/usr/bin/swift", args: [path, payload] }
+    : { command: path, args: [payload] };
 }
 
 /** A single model decision per observed screen; never execute model-authored code. */
@@ -96,6 +104,14 @@ export function selectComputerTarget(task: string, apps: AppIdentity[], runningA
   const named = matchingApps(task, visible.filter((item) => !blockedApps.has(item.bundle)));
   if (named.length === 1) return named[0].bundle;
   if (named.length > 1) throw new Error("More than one named app is visible. Specify which one Ren should use.");
+  // A site such as ChatGPT may be named in a request even though its window is
+  // owned by Safari or Chrome. For an explicit web-field task, use the visible
+  // browser; the operator still checks the screenshot before every action.
+  if (/\b(?:text\s*box|search\s*box|chat\s*box|input\s*field|comment\s*field|web(?:site|page)|browser\s*tab)\b/i.test(task)) {
+    const visibleBrowsers = visible.filter((item) => browsers.has(item.bundle));
+    if (visibleBrowsers.length > 1) throw new Error("More than one browser is visible. Name the browser you want Ren to use.");
+    if (visibleBrowsers.length === 1) return visibleBrowsers[0].bundle;
+  }
   if (mentionsNamedTarget(task)) throw new Error("Open the named app you want Ren to use, then try again.");
   const top = visible[0];
   if (!top?.bundle) throw new Error("Open the app you want Ren to operate, then ask again.");
@@ -106,7 +122,8 @@ export function selectComputerTarget(task: string, apps: AppIdentity[], runningA
 export async function readComputerTarget(scriptPath: string, task: string, bounds: Bounds, signal?: AbortSignal): Promise<string> {
   let stdout: string;
   try {
-    ({ stdout } = await execFileAsync("/usr/bin/swift", [scriptPath, JSON.stringify({ action: "identity", screenBounds: bounds })], { timeout: 15_000, maxBuffer: 100_000, signal }));
+    const { command, args } = computerInputInvocation(scriptPath, { action: "identity", screenBounds: bounds });
+    ({ stdout } = await execFileAsync(command, args, { timeout: 15_000, maxBuffer: 100_000, signal }));
   } catch {
     throw new Error("Ren could not identify the visible app. Please try again.");
   }
@@ -121,7 +138,8 @@ export async function readComputerTarget(scriptPath: string, task: string, bound
 export async function activateComputerTarget(scriptPath: string, expectedBundle: string, bounds: Bounds, signal?: AbortSignal): Promise<void> {
   if (!/^[\w.-]{3,160}$/.test(expectedBundle) || blockedApps.has(expectedBundle)) throw new Error("Ren cannot operate that app through screen coordinates.");
   try {
-    const { stdout } = await execFileAsync("/usr/bin/swift", [scriptPath, JSON.stringify({ action: "activate", expectedBundle, screenBounds: bounds })], { timeout: 15_000, maxBuffer: 100_000, signal });
+    const { command, args } = computerInputInvocation(scriptPath, { action: "activate", expectedBundle, screenBounds: bounds });
+    const { stdout } = await execFileAsync(command, args, { timeout: 15_000, maxBuffer: 100_000, signal });
     if (!stdout.includes("REN_INPUT_OK")) throw new Error("The app did not activate.");
   } catch (error) {
     const detail = String(error);
@@ -135,7 +153,8 @@ export async function performComputerAction(action: ComputerAction, bounds: Boun
   if (!/^[\w.-]{3,160}$/.test(expectedBundle)) throw new Error("Invalid target app.");
   const input = { ...nativeAction(action, bounds), expectedBundle, screenBounds: bounds };
   try {
-    const { stdout } = await execFileAsync("/usr/bin/swift", [scriptPath, JSON.stringify(input)], { timeout: 15_000, maxBuffer: 100_000, signal });
+    const { command, args } = computerInputInvocation(scriptPath, input);
+    const { stdout } = await execFileAsync(command, args, { timeout: 15_000, maxBuffer: 100_000, signal });
     if (!stdout.includes("REN_INPUT_OK")) throw new Error("macOS did not perform the screen action.");
   } catch (error) {
     const message = String(error);

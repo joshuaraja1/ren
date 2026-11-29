@@ -17,8 +17,10 @@ it("records voice pipeline stages without storing speech or arbitrary text", () 
   expect(recordVoiceStage("the user's private words", id)).toBe(false);
   expect(recordVoiceStage("answer_ready", "private words here")).toBe(false);
   expect(recordVoiceStage("answer_ready", id)).toBe(true);
+  expect(recordVoiceStage("followup_voice_detected", id)).toBe(true);
+  expect(recordVoiceStage("request_failed", id)).toBe(true);
   const entries = readFileSync(join(mock.directory, "voice-events.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
-  expect(entries.map(({ stage }: { stage: string }) => stage)).toEqual(["wake_detected", "answer_ready"]);
+  expect(entries.map(({ stage }: { stage: string }) => stage)).toEqual(["wake_detected", "answer_ready", "followup_voice_detected", "request_failed"]);
   expect(entries.every(({ requestId }: { requestId: string }) => requestId === id)).toBe(true);
 });
 

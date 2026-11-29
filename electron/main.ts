@@ -36,7 +36,7 @@ import { consumeAgentJobCapture } from "./agent-job-capture.js";
 import { shouldUseCurrentScreen, wantsCurrentScreen, wantsSpatialGuidance } from "./screen-intent.js";
 import { wantsToDelegateCurrentTask, wantsGuidedWorkflow } from "./guided-workflow.js";
 import { activateComputerTarget, performComputerAction, planComputerAction, readComputerTarget, type ComputerAction } from "./computer-operator.js";
-import { wantsComputerExecution } from "./computer-intent.js";
+import { targetRequestForAction, wantsComputerExecution } from "./computer-intent.js";
 
 type Illustration = { image: string; preview: boolean; width: number; height: number; registration?: ImageRegistration };
 type ActiveVisual = { lesson: VisualLesson; displayId: number; createdAt: number; referenceImage?: string };
@@ -100,9 +100,10 @@ function sendOverlayIllustration(value: Illustration | null) {
 const collapsedSize = { width: 190, height: 38 };
 const expandedSize = { width: 475, height: 620 };
 const inputScriptPath = () => app.isPackaged ? join(process.resourcesPath, "ren-input.swift") : join(currentDirectory, "..", "scripts", "ren-input.swift");
+const computerInputPath = () => app.isPackaged ? join(process.resourcesPath, "ren-input-helper") : inputScriptPath();
 const privacyInputPath = () => process.platform === "win32"
   ? app.isPackaged ? join(process.resourcesPath, "ren-privacy-windows.ps1") : join(currentDirectory, "..", "scripts", "ren-privacy-windows.ps1")
-  : app.isPackaged ? join(process.resourcesPath, "ren-input-helper") : inputScriptPath();
+  : computerInputPath();
 async function checkDisplayPrivacy(displayId: number) {
   const display = screen.getAllDisplays().find((item) => item.id === displayId);
   if (!display) throw new Error("The display changed. Screen capture was stopped.");
@@ -697,13 +698,14 @@ app.whenReady().then(() => {
         : undefined;
       if (wantsToDelegateCurrentTask(value.question) && !originalTask) return { answer: "Tell me which task you want me to do in the visible app.", annotations: [], followUps: [], visualLesson: undefined, reusedVisual: false, autoIllustrate: false, provider: "vision" as const };
       const task = originalTask ? `${originalTask}\nThe user now asks Ren to do this task for them.` : value.question;
+      const targetRequest = targetRequestForAction(task, value.history);
       const controller = new AbortController();
       activeAskRequest = { token: value.contextToken, controller };
       computerOperatorBusy = true;
       const mainWasVisible = Boolean(mainWindow?.isVisible());
       mainWindow?.hide();
       overlayWindow?.hide();
-      const script = inputScriptPath();
+      const script = computerInputPath();
       let image = captured.frames[0];
       let firstSample = captured.firstSample;
       let secondSample = captured.secondSample;
@@ -713,7 +715,7 @@ app.whenReady().then(() => {
       let replans = 0;
       try {
         await new Promise((resolve) => setTimeout(resolve, 160));
-        const targetApp = await readComputerTarget(script, task, display.bounds, controller.signal);
+        const targetApp = await readComputerTarget(script, targetRequest, display.bounds, controller.signal);
         await activateComputerTarget(script, targetApp, display.bounds, controller.signal);
         await checkDisplayPrivacy(displayId);
         const initialScreen = await captureDisplay(displayId, captured.thumbnailSize);

@@ -171,6 +171,7 @@ export function App() {
   useEffect(() => window.ren?.onSpeechInput?.((input) => {
     if (!dictationActiveRef.current) return;
     if (input.error) {
+      traceVoice("dictation_failed");
       const wakeCandidate = wakeCandidateRef.current;
       stopNativeDictation();
       if (wakeCandidate) { restoreAfterRejectedWake(); setError(input.error); }
@@ -244,6 +245,7 @@ export function App() {
               // callback. That can flood the renderer while the mic is live.
               wakeQueue.length = 0;
               nativeWakeRef.current = false;
+              traceVoice("wake_failed");
               void window.ren?.wakeStop();
               setError("Local wake engine stopped. Click Ren to ask.");
             }
@@ -294,6 +296,7 @@ export function App() {
                 if (!await window.ren!.speechFeed(samples)) throw new Error("Ren lost the microphone audio stream. Please try again.");
               }).catch((reason) => {
                 if (session !== dictationSessionRef.current) return;
+                traceVoice("dictation_feed_failed");
                 conversationOpenRef.current = false;
                 awaitingFollowUpRef.current = false;
                 stopNativeDictation();
@@ -303,7 +306,10 @@ export function App() {
               if ((voicedFramesRef.current >= 2 && now - lastVoiceAtRef.current > 2000) || now - dictationStartedAtRef.current > (voicedFramesRef.current ? 30_000 : 10_000)) void finishNativeDictation();
               return;
             }
-            if (wakeSessionActiveRef.current && awaitingFollowUpRef.current && Date.now() >= wakeSessionUntilRef.current) closeWakeSession();
+            if (wakeSessionActiveRef.current && awaitingFollowUpRef.current && Date.now() >= wakeSessionUntilRef.current) {
+              traceVoice("followup_expired");
+              closeWakeSession();
+            }
             // Keep a wake path available while Ren is answering or running a
             // task, even though ordinary follow-up audio is suppressed then.
             // The cloud transcript must confirm the wake phrase before Ren
@@ -334,6 +340,8 @@ export function App() {
               if (followUpVoiceFrames >= 5) {
                 followUpVoiceFrames = 0;
                 awaitingFollowUpRef.current = false;
+                voiceTraceIdRef.current = crypto.randomUUID();
+                traceVoice("followup_voice_detected");
                 void startNativeDictation(recentAudio.slice(), true);
               }
               return;
@@ -469,6 +477,7 @@ export function App() {
     if (wakeSessionActiveRef.current) {
       traceVoice("followup_open");
       wakeSessionTimerRef.current = setTimeout(() => {
+        traceVoice("followup_expired");
         closeWakeSession();
         setVoiceState("idle");
       }, Math.max(0, wakeSessionUntilRef.current - Date.now()));
@@ -593,7 +602,7 @@ export function App() {
     if (!window.ren || !nativeSpeechRef.current || dictationActiveRef.current) return;
     wakeHandoffRef.current = false;
     wakeHandoffAudioRef.current = [];
-    if (!wakeCandidate || !voiceTraceIdRef.current) voiceTraceIdRef.current = crypto.randomUUID();
+    if ((!wakeCandidate && !automatic) || !voiceTraceIdRef.current) voiceTraceIdRef.current = crypto.randomUUID();
     const inputContext = microphoneContextRef.current;
     if (!inputContext || inputContext.state === "closed") { showVoiceError("Microphone input is not ready. Reopen Ren and try again."); return; }
     if (wakeCandidate) speechHoldRef.current?.pause();
@@ -637,6 +646,7 @@ export function App() {
       dictationReadyRef.current = true;
     } catch (reason) {
       if (session !== dictationSessionRef.current) return;
+      traceVoice("dictation_start_failed");
       traceVoice("error");
       stopNativeDictation();
       if (wakeCandidate) {
@@ -694,6 +704,7 @@ export function App() {
       }
     } catch (reason) {
       if (session !== dictationSessionRef.current) return;
+      traceVoice("dictation_finish_failed");
       traceVoice("error");
       stopNativeDictation();
       if (wakeCandidate) {
@@ -855,7 +866,7 @@ export function App() {
       player?.dispose();
       speechCancelRef.current = null;
       if (speechHoldRef.current === speechHold) speechHoldRef.current = null;
-      if (reason) { setError(reason); showCompanion(); }
+      if (reason) { traceVoice("playback_failed"); setError(reason); showCompanion(); }
       traceVoice(reason ? "error" : "playback_done");
       suppressSpeechUntilRef.current = Date.now() + 300;
       if (notify) onEnd();
@@ -1065,6 +1076,7 @@ export function App() {
       if (response.autoIllustrate && generation === askGenerationRef.current) void illustrate(true);
     } catch (reason) {
       if (generation !== askGenerationRef.current) return;
+      if (fromVoice) traceVoice("request_failed");
       if (fromVoice) traceVoice("error");
       setError(friendlyAskError(reason));
       returnToWakeMode();

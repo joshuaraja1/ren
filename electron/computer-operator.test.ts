@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { nativeAction, parseComputerAction, planComputerAction, screenPoint, selectComputerTarget } from "./computer-operator.js";
-import { wantsComputerExecution } from "./computer-intent.js";
+import { activateComputerTarget, computerInputInvocation, nativeAction, parseComputerAction, performComputerAction, planComputerAction, readComputerTarget, screenPoint, selectComputerTarget } from "./computer-operator.js";
+import { targetRequestForAction, wantsComputerExecution } from "./computer-intent.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -22,6 +22,19 @@ describe("computer action boundary", () => {
     expect(selectComputerTarget("Type in TextEdit", [{ bundle: "com.apple.Safari", name: "Safari" }], [
       { bundle: "com.apple.Safari", name: "Safari" }, { bundle: "com.apple.TextEdit", name: "TextEdit" },
     ])).toBe("com.apple.TextEdit");
+    expect(selectComputerTarget("Type hello in the ChatGPT text box", [
+      { bundle: "com.apple.Safari", name: "Safari" },
+    ])).toBe("com.apple.Safari");
+    expect(selectComputerTarget("Type a query in the YouTube search box", [
+      { bundle: "com.google.Chrome", name: "Google Chrome" },
+    ])).toBe("com.google.Chrome");
+    expect(() => selectComputerTarget("Type hello in the ChatGPT text box", [
+      { bundle: "com.apple.Safari", name: "Safari" },
+      { bundle: "com.google.Chrome", name: "Google Chrome" },
+    ])).toThrow(/More than one browser/);
+    expect(() => selectComputerTarget("Type hello in Excel", [
+      { bundle: "com.apple.Safari", name: "Safari" },
+    ])).toThrow(/named app/);
   });
   it("maps image fractions to Electron/Quartz screen points, including an offset display", () => {
     const bounds = { x: -1440, y: 180, width: 1440, height: 900 };
@@ -30,6 +43,24 @@ describe("computer action boundary", () => {
     expect(nativeAction({ action: "drag", from: { x: 0.25, y: 0.5 }, to: { x: 0.75, y: 0.5 } }, bounds)).toEqual({
       action: "drag", from: { x: -1080, y: 630 }, to: { x: -361, y: 630 },
     });
+  });
+
+  it("runs the packaged native helper directly and keeps Swift for development", () => {
+    const request = { action: "activate", expectedBundle: "com.apple.TextEdit", screenBounds: { x: 0, y: 0, width: 1440, height: 900 } };
+    expect(computerInputInvocation("/app/Resources/ren-input-helper", request)).toEqual({
+      command: "/app/Resources/ren-input-helper", args: [JSON.stringify(request)],
+    });
+    expect(computerInputInvocation("/project/scripts/ren-input.swift", request)).toEqual({
+      command: "/usr/bin/swift", args: ["/project/scripts/ren-input.swift", JSON.stringify(request)],
+    });
+  });
+
+  it("stops safely when the native helper cannot run", async () => {
+    const bounds = { x: 0, y: 0, width: 1440, height: 900 };
+    const missing = "/missing/ren-input-helper";
+    await expect(readComputerTarget(missing, "Type hello", bounds)).rejects.toThrow(/could not identify/);
+    await expect(activateComputerTarget(missing, "com.apple.TextEdit", bounds)).rejects.toThrow(/could not activate/);
+    await expect(performComputerAction({ action: "type", text: "hello" }, bounds, missing, "com.apple.TextEdit")).rejects.toThrow(/could not perform/);
   });
 
   it("rejects invalid, oversized, or invented actions", () => {
@@ -51,6 +82,13 @@ describe("computer action boundary", () => {
     expect(wantsComputerExecution("Create a CAD model in Fusion 360 for me")).toBe(true);
     expect(wantsComputerExecution("Create a table in excel for me")).toBe(true);
     expect(wantsComputerExecution("Make a sketch in figma")).toBe(true);
+    expect(wantsComputerExecution("Hey Ren, can you type hello for me in the ChatGPT text box?")).toBe(true);
+    expect(wantsComputerExecution("Hey Ren, type hello, how are you?", [
+      { role: "user", content: "Can you type hello for me in the ChatGPT text box?" },
+      { role: "assistant", content: "I typed hello." },
+    ])).toBe(true);
+    expect(wantsComputerExecution("Can you write hello in the ChatGPT text box?")).toBe(true);
+    expect(wantsComputerExecution("Please enter hello into the search field")).toBe(true);
     expect(wantsComputerExecution("How do I build this plane in my design software?", history)).toBe(false);
     expect(wantsComputerExecution("How does meshing work?", history)).toBe(false);
     expect(wantsComputerExecution("How do I click the mesh button?", history)).toBe(false);
@@ -60,6 +98,24 @@ describe("computer action boundary", () => {
     expect(wantsComputerExecution("Create a summary in plain English")).toBe(false);
     expect(wantsComputerExecution("Create a document in plain English")).toBe(false);
     expect(wantsComputerExecution("Do this math for me")).toBe(false);
+    expect(wantsComputerExecution("What type of model is this?")).toBe(false);
+    expect(wantsComputerExecution("Write a short poem about the screen")).toBe(false);
+  });
+
+  it("keeps a brief follow-up in the prior target while respecting a new target", () => {
+    const history = [
+      { role: "user" as const, content: "Can you type hello in the ChatGPT text box?" },
+      { role: "assistant" as const, content: "I typed hello." },
+    ];
+    expect(targetRequestForAction("Type hello, how are you?", history)).toBe(history[0].content);
+    expect(selectComputerTarget(targetRequestForAction("Type hello, how are you?", history), [
+      { bundle: "com.apple.Safari", name: "Safari" },
+    ])).toBe("com.apple.Safari");
+    expect(targetRequestForAction("Type this in TextEdit", history)).toBe("Type this in TextEdit");
+    expect(targetRequestForAction("Type this in the Chrome browser", history)).toBe("Type this in the Chrome browser");
+    expect(targetRequestForAction("Type hello", [
+      ...history, { role: "user", content: "What is on my screen?" },
+    ])).toBe("Type hello");
   });
 
   it("sends one screenshot and accepts only one structured next action", async () => {

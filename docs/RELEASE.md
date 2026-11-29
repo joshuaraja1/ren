@@ -47,8 +47,12 @@ npm run dist:staging
 
 ## Nonpublishing release candidate
 
-The manual **Desktop release candidate** workflow runs only from `main` and
-builds macOS arm64 and x64, Windows x64, and Linux x64 packages on native runners. It uploads review artifacts named by source commit and macOS architecture for 30 days and
+The manual **Desktop release candidate** workflow runs only from `main`. Choose
+`all` to build macOS arm64 and x64, Windows x64, and Linux x64 on native runners.
+Choose `macos` to validate Apple signing and notarization before a Windows
+signing certificate is available; that choice is a macOS QA candidate, **not**
+a full cross-platform release candidate. The workflow uploads review artifacts
+named by source commit and macOS architecture for 30 days and
 does not publish a GitHub Release or update feed. It fails if a required
 signature, bundled macOS input-helper signature, or macOS Gatekeeper check fails. Each runner writes and verifies a
 `SHA256SUMS` manifest; GitHub attests the package files with build provenance.
@@ -61,6 +65,56 @@ Required repository secrets for this candidate workflow:
 - macOS: `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`,
   `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`.
 - Windows: `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`.
+
+### Providing Apple credentials privately
+
+Do not send a certificate, private key, password, or app-specific password in a
+chat, issue, PR, or commit. The Apple Account password and two-factor code are
+never used by this workflow. An Apple Developer login alone is not a code-signing
+identity: the workflow needs a **Developer ID Application** certificate **with
+its private key** exported as a password-protected `.p12` file. The certificate
+must be for the same team used for notarization. If Keychain Access cannot
+export a `.p12`, check whether the private key is present in **My Certificates**
+on the Mac that originally created the certificate. See [Apple's Developer ID
+guide](https://developer.apple.com/help/account/certificates/create-developer-id-certificates)
+and [Keychain export instructions](https://support.apple.com/guide/keychain-access/import-and-export-keychain-items-kyca35961/mac).
+
+The repository owner can add the following encrypted **repository Actions
+secrets** at [Ren → Settings → Secrets and variables → Actions](https://github.com/joshuaraja1/ren/settings/secrets/actions)
+using **New repository secret** ([GitHub instructions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets)):
+
+| Secret | Value |
+| --- | --- |
+| `MAC_CSC_LINK` | Standard base64 encoding of the exported `.p12` file, on one line, without quotes. |
+| `MAC_CSC_KEY_PASSWORD` | Password chosen when exporting that `.p12`. |
+| `APPLE_ID` | Apple Account email used for notarization. |
+| `APPLE_APP_SPECIFIC_PASSWORD` | A newly generated app-specific password for notarization, **not** the Apple Account password. |
+| `APPLE_TEAM_ID` | The 10-character Team ID under Apple Developer **Membership details**. |
+
+Export the `.p12` to a private folder outside the repository (folder mode
+`0700`, file mode `0600`), and remove the extra exported copy after the secret
+is configured; keep the original signing identity and an approved secure backup.
+To set the certificate secret without printing the private key or its encoded
+form to the terminal, an owner with authenticated GitHub CLI access can run on
+the Mac holding the exported file (replace the path only):
+
+```bash
+base64 -i /absolute/path/to/DeveloperIDApplication.p12 | gh secret set MAC_CSC_LINK -R joshuaraja1/ren
+```
+
+Enter the other four values directly in the GitHub secret form. Generate the
+app-specific password under Apple Account → Sign-In and Security → App-Specific
+Passwords ([Apple instructions](https://support.apple.com/en-us/102654)); find
+the Team ID under Apple Developer Membership details
+([Apple instructions](https://developer.apple.com/help/glossary/team-id)). Once GitHub shows all
+five secret **names**, tell the maintainer they are configured; no value needs
+to be shared. The maintainer can then run **Actions → Desktop release candidate
+→ Run workflow → `main` → `macos`** and review signature, notarization,
+Gatekeeper, and artifact checks. This workflow never publishes the app.
+
+The Windows certificate is a separate later requirement for a Windows public
+release. Its absence does not block the `macos` QA candidate, but `all` will
+fail until both Windows secrets are configured.
 
 The certificate links must point to signing certificates suitable for public
 distribution. Do not place credentials in source files or workflow logs. A

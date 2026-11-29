@@ -4,8 +4,23 @@ export function mentionsNamedTarget(question: string): boolean {
   return /\b(?:in|using)\s+(?!(?:a|an|the|my|your|this|that)\b)[a-z][\w.+-]{1,}(?:\s+[\w.+-]+){0,3}/i.test(question);
 }
 
+/** Keep a short action follow-up in the same app or web field as the prior turn. */
+export function targetRequestForAction(question: string, history: { role: "user" | "assistant"; content: string }[]): string {
+  const namesTarget = (text: string) => mentionsNamedTarget(text)
+    || /\b(?:text|search|chat)\s*box\b|\b(?:input|comment)\s*field\b/i.test(text)
+    || /\b(?:in|using)\s+(?:the|my)\s+[A-Z][\w.+-]{2,}\b/.test(text);
+  if (namesTarget(question)) return question;
+  const previousUser = [...history].reverse().find((turn) => turn.role === "user");
+  return previousUser && wantsComputerExecution(previousUser.content) && namesTarget(previousUser.content) ? previousUser.content : question;
+}
+
 export function wantsComputerExecution(question: string, history: { role: "user" | "assistant"; content: string }[] = []): boolean {
-  if (/^(?:how|where|why|what|(?:(?:can|could|would|will) you\s+)?(?:explain|describe|teach|tell me|show me|walk me through|guide me through|help me understand))\b/i.test(question.trim())) return false;
+  const command = question.trim().replace(/^(?:hey|hi)\s+(?:ren|run|ran|ryan)[,.\s]+/i, "").trim();
+  if (/^(?:how|where|why|what|(?:(?:can|could|would|will) you\s+)?(?:explain|describe|teach|tell me|show me|walk me through|guide me through|help me understand))\b/i.test(command)) return false;
+  // A short second utterance often omits both "for me" and the app name. It
+  // must still reach the same screen operator as the first explicit typing task.
+  const directTyping = /^(?:(?:please|could you please)\s+)?(?:(?:can|could|would|will)\s+you\s+|i(?:'d| would) like you to\s+)?(?:go ahead and\s+)?(?:type|enter|paste)\b(?!\s+of\b)/i.test(command);
+  const writeInField = /\b(?:write|put)\b.{0,120}\b(?:in|into)\b.{0,50}\b(?:text\s*box|input|field|chat|search|comment)\b/i.test(command);
   const visibleAction = /\b(?:click|type|drag|scroll|select|press|fill out|move the cursor)\b.{0,100}\b(?:this|that|the|for me|on (?:my|the) screen)\b/i.test(question)
     || /\bdraw\b.{0,100}\b(?:on (?:my|the) screen|in (?:this|the|my) (?:app|software|program))\b/i.test(question);
   const actionRequest = /\b(?:do|perform|complete|finish|set up|configure|operate|make|create|build|run)\b/i.test(question);
@@ -15,5 +30,5 @@ export function wantsComputerExecution(question: string, history: { role: "user"
   const embeddedDelegation = /\b(?:can|could|will|would) you\s+(?:do|make|create|build|finish|run)\s+(?:it|that|this)\s+for me\b/i.test(question);
   const followup = /^(?:(?:can|could|will|would) you\s+|please\s+)?(?:do|make|create|build|finish|run)\s+(?:it|that|this|the model|the analysis)\s+(?:for me|yourself)[?.! ]*$/i.test(question.trim())
     && history.some((turn) => turn.role === "user" && /\b(?:walk me through|guide me through|step[ -]by[ -]step|show me how to)\b/i.test(turn.content));
-  return visibleAction || inApp || anaphoric || embeddedDelegation || followup;
+  return directTyping || writeInField || visibleAction || inApp || anaphoric || embeddedDelegation || followup;
 }
