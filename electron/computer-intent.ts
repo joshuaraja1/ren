@@ -27,14 +27,38 @@ function appQuitSubjects(question: string): string[] | null {
   const subjects = match?.[1]?.trim().split(/\s*,\s*(?:and\s+)?|\s+and\s+/i) ?? [];
   if (!subjects.length || subjects.length > 3) return null;
   if (subjects.some((subject) => !subject
-    || /\b(?:file|document|window|tab|page|folder|menu|dialog|account|enough)\b/i.test(subject)
+    || /\b(?:file|document|window|tab|page|folder|menu|dialog|account|enough|them|both|apps)\b/i.test(subject)
     || !/^(?:(?:the|my|this|that)\s+)?(?:app|application|program|it|[a-z0-9][\w.+-]*(?:\s+[a-z0-9][\w.+-]*){0,3}(?:\s+(?:app|application|program))?)$/i.test(subject))) return null;
   return subjects;
 }
 
+/** A plural close request can refer to apps opened earlier in the conversation. */
+export function wantsPluralAppQuit(question: string): boolean {
+  const command = question.trim().replace(/^(?:hey|hi)\s+(?:ren|run|ran|ryan)[,.\s]+/i, "").trim();
+  if (/^(?:how|where|why|what|explain|describe|teach|tell me|show me|walk me through|guide me through)\b/i.test(command)) return false;
+  const close = /\b(?:close(?: out)?|quit|exit|shut down)\s+(?:them|both(?: of them| apps?)?|the (?:two|both) apps?|those apps?)\b/i.exec(command);
+  if (!close) return false;
+  const lead = command.slice(0, close.index).trim();
+  return !lead || /\b(?:can|could|would|will)\s+you\b|\bi\s+(?:want|need)\s+you\s+to\b|\bplease\b/i.test(lead);
+}
+
+/** Resolve "close them" only from a recent explicit app launch request. */
+export function namedAppsToQuitFromHistory(question: string, history: { role: "user" | "assistant"; content: string }[]): string[] | null {
+  const direct = namedAppsToQuit(question);
+  if (direct || !wantsPluralAppQuit(question)) return direct;
+  for (let index = history.length - 1; index >= 0; index--) {
+    const turn = history[index];
+    if (turn.role !== "user" || !wantsAppLaunch(turn.content)) continue;
+    const asQuitRequest = turn.content.replace(/\b(?:open|launch|bring up)\b/i, "close");
+    const names = namedAppsToQuit(asQuitRequest);
+    if (names) return names;
+  }
+  return null;
+}
+
 /** A request to quit an application, as opposed to closing a document or tab. */
 export function wantsAppQuit(question: string): boolean {
-  return appQuitSubjects(question) !== null;
+  return appQuitSubjects(question) !== null || wantsPluralAppQuit(question);
 }
 
 /** Explicitly named apps; a generic "the app" stays tied to screen context. */
