@@ -6,6 +6,20 @@ const packagePattern = /\.(?:AppImage|deb|dmg|exe|zip)$/i;
 const hex64 = /^[a-f0-9]{64}$/;
 const commitPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const packagePlatforms = { darwin: "mac", win32: "win", linux: "linux" };
+
+function validPackageName(name, version, platform, arch) {
+  const stem = `Ren-${version}-${packagePlatforms[platform]}-${arch}`;
+  if (platform === "darwin") return name === `${stem}.dmg` || name === `${stem}.zip`;
+  if (platform === "win32") return name === `${stem}-setup.exe` || name === `${stem}-portable.exe`;
+  return name === `${stem}.AppImage` || name === `${stem}.deb`;
+}
+
+function checkPackageNames(names, version, platform, arch) {
+  if (names.some((name) => !validPackageName(name, version, platform, arch))) {
+    throw new Error(`Release packages do not match ${platform}/${arch} ${version}`);
+  }
+}
 
 function packageNames(directory) {
   const names = readdirSync(directory).filter((name) => packagePattern.test(name)).sort();
@@ -42,6 +56,7 @@ async function check(directory, publicKey, fingerprint) {
       || !["arm64", "x64"].includes(index.arch) || !commitPattern.test(index.sourceCommit)
       || !Array.isArray(index.packages) || !index.packages.length) throw new Error("Invalid release index fields");
   const actual = packageNames(directory);
+  checkPackageNames(actual, index.version, index.platform, index.arch);
   if (index.packages.length !== actual.length) throw new Error("Release package set does not match signed index");
   for (let i = 0; i < actual.length; i++) {
     const entry = index.packages[i];
@@ -69,7 +84,9 @@ async function main() {
     const key = createPrivateKey(readFileSync(privateKeyPath));
     if (key.asymmetricKeyType !== "ed25519") throw new Error("Release key must be Ed25519");
     const packages = [];
-    for (const name of packageNames(directory)) packages.push({ name, sha256: await sha256(join(directory, name)) });
+    const names = packageNames(directory);
+    checkPackageNames(names, version, platform, arch);
+    for (const name of names) packages.push({ name, sha256: await sha256(join(directory, name)) });
     const bytes = Buffer.from(`${JSON.stringify({ schema: 1, version, platform, arch, sourceCommit, packages }, null, 2)}\n`);
     writeFileSync(join(directory, "release-index.json"), bytes);
     writeFileSync(join(directory, "release-index.sig"), `${sign(null, bytes, key).toString("hex")}\n`);

@@ -142,7 +142,8 @@ logs. Distribute and pin the **public** key's SHA-256 fingerprint through a
 trusted channel before relying on any downloaded index. The verifier requires
 that trusted fingerprint and rejects package changes, extra or missing files,
 wrong signatures, and a rollback target that is not older or is for another
-platform or architecture.
+platform or architecture. Package filenames must also match the signed
+version, platform, architecture, and installer format.
 
 ```bash
 node scripts/release-index.mjs sign <version-directory> <version> <darwin|win32|linux> <arm64|x64> <source-commit> <private-key-path>
