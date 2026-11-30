@@ -385,7 +385,7 @@ export function App() {
       const transcript = finals.at(-1);
       if (!transcript || disposed || voicePausedRef.current || Date.now() < suppressSpeechUntilRef.current) return;
       if (alwaysOnRef.current || (wakeSessionActiveRef.current && Date.now() < wakeSessionUntilRef.current)) {
-        if (/^(?:stop listening|that(?:'|’)s all|goodbye|bye(?: ren)?|cancel)[.!\s]*$/i.test(transcript)) void endVoiceConversation();
+        if (isVoiceStopCommand(transcript)) void endVoiceConversation();
         else void askQuestion(transcript, true);
       }
       else handleAmbientTranscript(transcript);
