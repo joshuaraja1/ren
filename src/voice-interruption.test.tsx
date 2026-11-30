@@ -176,7 +176,7 @@ describe("voice interruption and follow-ups", () => {
     expect(ask).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["STOP_REN", "ENOUGH_REN", "REN_STOP"])("cancels playback immediately for local %s", async (keyword) => {
+  it.each(["STOP_REN", "ENOUGH_REN", "REN_STOP", "STOP", "THATS_ENOUGH"])("cancels playback immediately for local %s", async (keyword) => {
     let now = 10_000;
     vi.spyOn(Date, "now").mockImplementation(() => now);
     const ask = vi.fn(async () => response("A long explanation."));
@@ -197,6 +197,18 @@ describe("voice interruption and follow-ups", () => {
     expect(harness.voiceDiagnostic.mock.calls.map(([stage]) => stage)).toContain("stop_detected");
     harness.feedFrames(1);
     await waitFor(() => expect(harness.speechStart).toHaveBeenCalledTimes(2));
+  });
+
+  it.each(["STOP", "THATS_ENOUGH"])("ignores local %s while idle", async (keyword) => {
+    const ask = vi.fn(async () => response("No request."));
+    const harness = makeHarness([], ask as RenBridge["ask"]);
+    harness.wakeFeed.mockResolvedValueOnce(keyword);
+    harness.renderApp();
+    await waitFor(() => expect(harness.processAudio).toBeTypeOf("function"));
+    harness.feedFrames(1);
+    await waitFor(() => expect(harness.wakeFeed).toHaveBeenCalled());
+    expect(harness.speechStart).not.toHaveBeenCalled();
+    expect(ask).not.toHaveBeenCalled();
   });
 
   it("returns to Ready before the backend finishes turning off hands-free mode", async () => {

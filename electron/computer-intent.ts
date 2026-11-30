@@ -12,35 +12,44 @@ export function wantsAppLaunch(question: string): boolean {
 }
 
 /** Spoken requests may start with a conversational lead-in before the command. */
-function appQuitSubject(question: string): string | null {
+function appQuitSubjects(question: string): string[] | null {
   const command = question.trim()
     .replace(/^(?:hey|hi)\s+(?:ren|run|ran|ryan)[,.\s]+/i, "")
     .replace(/^(?:(?:okay|ok|alright|now|then|and then|and|so|well)[,\s]+){1,3}/i, "")
     .trim();
   if (/^(?:how|where|why|what|explain|describe|teach|tell me|show me|walk me through|guide me through)\b/i.test(command)) return null;
   const match = command.match(/^(?:(?:please|can you|could you|would you|will you|i want you to|i need you to)\s+)?(?:(?:go ahead and|just|also|please)\s+)?(?:close(?: out)?|quit|exit|shut down)\s+(.+?)(?:[,\s]+for me)?(?:[,\s]+now)?(?:[,\s]+please)?[?.!]*$/i);
-  const subject = match?.[1]?.trim();
-  if (!subject || /\b(?:file|document|window|tab|page|folder|menu|dialog|account|enough)\b/i.test(subject)) return null;
-  if (!/^(?:(?:the|my|this|that)\s+)?(?:app|application|program|it|[a-z0-9][\w.+-]*(?:\s+[a-z0-9][\w.+-]*){0,3}(?:\s+(?:app|application|program))?)$/i.test(subject)) return null;
-  return subject;
+  const subjects = match?.[1]?.trim().split(/\s*,\s*(?:and\s+)?|\s+and\s+/i) ?? [];
+  if (!subjects.length || subjects.length > 3) return null;
+  if (subjects.some((subject) => !subject
+    || /\b(?:file|document|window|tab|page|folder|menu|dialog|account|enough)\b/i.test(subject)
+    || !/^(?:(?:the|my|this|that)\s+)?(?:app|application|program|it|[a-z0-9][\w.+-]*(?:\s+[a-z0-9][\w.+-]*){0,3}(?:\s+(?:app|application|program))?)$/i.test(subject))) return null;
+  return subjects;
 }
 
 /** A request to quit an application, as opposed to closing a document or tab. */
 export function wantsAppQuit(question: string): boolean {
-  return appQuitSubject(question) !== null;
+  return appQuitSubjects(question) !== null;
 }
 
-/** The explicitly named app, or null when the user means the current app. */
+/** Explicitly named apps; a generic "the app" stays tied to screen context. */
+export function namedAppsToQuit(question: string): string[] | null {
+  const subjects = appQuitSubjects(question);
+  if (!subjects) return null;
+  const names = subjects.map((subject) => subject.replace(/^(?:the|my|this|that)\s+/i, "").replace(/\s+(?:app|application|program)$/i, ""));
+  return names.some((name) => /^(?:app|application|program|it)$/i.test(name)) ? null : names;
+}
+
 export function namedAppToQuit(question: string): string | null {
-  const subject = appQuitSubject(question)?.replace(/^(?:the|my|this|that)\s+/i, "").replace(/\s+(?:app|application|program)$/i, "");
-  return subject && !/^(?:app|application|program|it)$/i.test(subject) ? subject : null;
+  const names = namedAppsToQuit(question);
+  return names?.length === 1 ? names[0] : null;
 }
 
 /** Keep a short action follow-up in the same app or web field as the prior turn. */
 export function targetRequestForAction(question: string, history: { role: "user" | "assistant"; content: string }[]): string {
   const namesTarget = (text: string) => mentionsNamedTarget(text)
     || wantsAppLaunch(text)
-    || namedAppToQuit(text) !== null
+    || namedAppsToQuit(text) !== null
     || /\b(?:in|into|on)\s+(?:(?:a|an|the|my|your)\s+)?(?:google\s+docs?|notes?|pages?|sheets?|slides?|document)\b/i.test(text)
     || /\b(?:text|search|chat)\s*box\b|\b(?:input|comment)\s*field\b/i.test(text)
     || /\b(?:in|using)\s+(?:the|my)\s+[A-Z][\w.+-]{2,}\b/.test(text);

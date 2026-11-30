@@ -266,13 +266,13 @@ export function App() {
                   voiceTraceIdRef.current = crypto.randomUUID();
                   // A two-word local stop keyword only cancels active work.
                   // No room audio is sent to the cloud for this command.
-                  if ((keyword === "STOP_REN" || keyword === "ENOUGH_REN" || keyword === "REN_STOP")
+                  if ((keyword === "STOP_REN" || keyword === "ENOUGH_REN" || keyword === "REN_STOP" || keyword === "STOP" || keyword === "THATS_ENOUGH")
                     && (speechCancelRef.current || askingRef.current || agentJobIdRef.current)) {
                     wakeQueue.length = 0;
                     void endVoiceConversation();
                     break;
                   }
-                  if (keyword === "STOP_REN" || keyword === "ENOUGH_REN" || keyword === "REN_STOP") continue;
+                  if (keyword === "STOP_REN" || keyword === "ENOUGH_REN" || keyword === "REN_STOP" || keyword === "STOP" || keyword === "THATS_ENOUGH") continue;
                   traceVoice("wake_detected");
                   const batchIndex = recentAudio.lastIndexOf(batchFrames[batchFrames.length - 1]);
                   const wakeStartIndex = Math.max(0, batchIndex - wakeBeforeFrames);
