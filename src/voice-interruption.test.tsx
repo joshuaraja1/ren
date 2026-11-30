@@ -194,13 +194,15 @@ describe("voice interruption and follow-ups", () => {
     expect(harness.voiceDiagnostic.mock.calls.map(([stage]) => stage)).toContain("stop_detected");
   });
 
-  it("briefly pauses playback for microphone speech and resumes if local wake does not confirm", async () => {
+  it("bounds the playback pause during sustained background speech and waits for quiet before rearming", async () => {
     let now = 10_000;
     vi.spyOn(Date, "now").mockImplementation(() => now);
     let resumeProbe: (() => void) | undefined;
+    let probeCount = 0;
     const realSetTimeout = globalThis.setTimeout;
     vi.spyOn(globalThis, "setTimeout").mockImplementation((handler, timeout, ...args) => {
-      if (timeout === 1_300 && typeof handler === "function") {
+      if (timeout === 1_800 && typeof handler === "function") {
+        probeCount += 1;
         resumeProbe = () => (handler as (...values: unknown[]) => void)(...args);
         return 0 as ReturnType<typeof setTimeout>;
       }
@@ -216,9 +218,18 @@ describe("voice interruption and follow-ups", () => {
     await waitFor(() => expect(harness.speak).toHaveBeenCalledOnce());
     harness.feedFrames(5);
     expect(harness.audioContexts[1].state).toBe("suspended");
+    harness.feedFrames(30);
+    expect(probeCount).toBe(1);
     expect(resumeProbe).toBeTypeOf("function");
     act(() => resumeProbe?.());
     expect(harness.audioContexts[1].state).toBe("running");
+    harness.feedFrames(30);
+    expect(harness.audioContexts[1].state).toBe("running");
+    expect(probeCount).toBe(1);
+    harness.feedFrames(5, 0);
+    harness.feedFrames(5);
+    expect(harness.audioContexts[1].state).toBe("suspended");
+    expect(probeCount).toBe(2);
     expect(harness.cancelSpeech).not.toHaveBeenCalled();
     expect(ask).toHaveBeenCalledOnce();
   });

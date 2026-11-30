@@ -43,6 +43,34 @@ describe("computer action boundary", () => {
     ], [
       { bundle: "com.apple.weather", name: "Weather" },
     ])).toBe("com.apple.weather");
+    expect(selectComputerTarget("Open Weather", [
+      { bundle: "com.apple.Safari", name: "Safari" },
+    ], [
+      { bundle: "com.example.weatherlite", name: "Weather Lite" },
+    ], [
+      { bundle: "com.apple.weather", name: "Weather" },
+    ])).toBe("com.apple.weather");
+    expect(selectComputerTarget("Open Excel", [], [], [
+      { bundle: "com.microsoft.Excel", name: "Microsoft Excel" },
+    ])).toBe("com.microsoft.Excel");
+    expect(selectComputerTarget("Open Notes and write about Weather", [], [
+      { bundle: "com.apple.weather", name: "Weather" },
+    ], [
+      { bundle: "com.apple.Notes", name: "Notes" },
+    ])).toBe("com.apple.Notes");
+    expect(selectComputerTarget("Open the File menu", [
+      { bundle: "com.apple.Safari", name: "Safari" },
+    ], [
+      { bundle: "com.apple.Safari", name: "Safari" },
+      { bundle: "com.example.filemanager", name: "File Manager" },
+    ], [
+      { bundle: "com.apple.weather", name: "Weather" },
+    ])).toBe("com.apple.Safari");
+    expect(selectComputerTarget("Open the Bookmarks menu", [
+      { bundle: "com.apple.Safari", name: "Safari" },
+    ], [
+      { bundle: "com.example.bookmarks", name: "Bookmarks Manager" },
+    ], [])).toBe("com.apple.Safari");
     expect(selectComputerTarget("Type hello", [
       { bundle: "com.apple.Safari", name: "Safari" },
     ], [], [
