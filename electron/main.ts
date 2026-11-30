@@ -15,6 +15,7 @@ import type { FocusRegion } from "./circle-geometry.js";
 import { clearVisionSettings, saveVisionSettings, visionCredentials, visionStatus } from "./vision-settings.js";
 import { clearHostedImageSettings, hostedImageCredentials, hostedImageStatus, saveHostedImageSettings } from "./hosted-image-settings.js";
 import { assertScreenPrivacy, blockedCaptureApp, saveScreenPrivacySettings, screenPrivacySettings, visiblePrivacyApps } from "./screen-privacy.js";
+import { runNativeDesktopAction } from "./native-desktop-actions.js";
 import { parseAskRequest } from "./request-validation.js";
 import { hasMeaningfulMotion } from "./frame-motion.js";
 import { isSameStableScreen } from "./screen-continuity.js";
@@ -35,7 +36,7 @@ import { AgentJobManager } from "./agent-jobs.js";
 import { consumeAgentJobCapture } from "./agent-job-capture.js";
 import { shouldUseCurrentScreen, wantsCurrentScreen, wantsSpatialGuidance } from "./screen-intent.js";
 import { wantsToDelegateCurrentTask, wantsGuidedWorkflow } from "./guided-workflow.js";
-import { activateComputerTarget, performComputerAction, planComputerAction, quitComputerTarget, readComputerTarget, type ComputerAction } from "./computer-operator.js";
+import { activateComputerTarget, launchComputerTarget, performComputerAction, planComputerAction, quitComputerTarget, readComputerTarget, type ComputerAction } from "./computer-operator.js";
 import { namedAppsToQuitFromHistory, targetRequestForAction, wantsAppQuit, wantsComputerExecution, wantsPluralAppQuit } from "./computer-intent.js";
 import { mayNeedCurrentInformation, planImplicitComputerTask, restrictImplicitComputerAction } from "./implicit-computer-task.js";
 
@@ -680,8 +681,66 @@ app.whenReady().then(() => {
     requireMainRenderer(event);
     if (voicePaused) throw new Error("Ren is paused. Resume it before asking.");
     const value = parseAskRequest(request);
+    const nativeAnswer = await runNativeDesktopAction(value.question, (location) => app.getPath(location));
+    if (nativeAnswer !== null) return { answer: nativeAnswer, annotations: [], followUps: [], provider: "vision" as const };
+    const nativeLaunch = value.question.trim().match(/^(?:please\s+)?(?:can you\s+)?(?:open|launch)\s+(?:the\s+)?([\p{L}\p{N}][\p{L}\p{N}_.+-]*(?:\s+[\p{L}\p{N}_.+-]+){0,3}?)\s*(?:\s+app)?[.!?]?$/iu);
+    if (process.platform === "darwin" && nativeLaunch && !/\b(?:and|then|this|that|file|document|folder|tab|window|menu|link|page)\b/i.test(nativeLaunch[1])) {
+      if (computerOperatorBusy) throw new Error("Ren is already working in an app.");
+      const name = nativeLaunch[1].replace(/[.!?]+$/, "");
+      const controller = new AbortController();
+      activeAskRequest = { token: value.contextToken ?? "", controller };
+      try {
+        const script = computerInputPath();
+        const bundle = await readComputerTarget(script, `open ${name} app`, screen.getPrimaryDisplay().bounds, controller.signal);
+        await launchComputerTarget(script, bundle, controller.signal);
+        return { answer: `Opened ${name}.`, annotations: [], followUps: [], provider: "vision" as const };
+      } catch {
+        return { answer: `I couldn't verify that ${name} opened.`, annotations: [], followUps: [], provider: "vision" as const };
+      } finally {
+        if (activeAskRequest?.controller === controller) activeAskRequest = null;
+      }
+    }
+    if (process.platform === "darwin" && wantsAppQuit(value.question)) {
+      if (computerOperatorBusy) throw new Error("Ren is already working in an app.");
+      const names = namedAppsToQuitFromHistory(value.question, value.history);
+      const captured = lastCaptureData?.token === value.contextToken ? lastCaptureData : null;
+      const display = captured ? screen.getAllDisplays().find((item) => item.id === captured.displayId) : undefined;
+      if (!names && !wantsPluralAppQuit(value.question)) {
+        if (!display) throw new Error("Name the app you want Ren to close.");
+        await checkDisplayPrivacy(display.id);
+      }
+      const bounds = display?.bounds ?? screen.getPrimaryDisplay().bounds;
+      const targetRequest = targetRequestForAction(value.question, value.history);
+      const controller = new AbortController();
+      const script = computerInputPath();
+      activeAskRequest = { token: value.contextToken ?? "", controller };
+      computerOperatorBusy = true;
+      try {
+        if (wantsPluralAppQuit(value.question) && !names) return { answer: "Which apps should I close? Name them and I can do it.", annotations: [], followUps: [], visualLesson: undefined, reusedVisual: false, autoIllustrate: false, provider: "vision" as const };
+        const requests = names ? names.map((name) => `quit ${name} app`) : [targetRequest];
+        // Resolve every named target before closing any of them. A missing or
+        // protected app must not leave a partly completed batch by accident.
+        const targets: string[] = [];
+        for (const request of requests) targets.push(await readComputerTarget(script, request, bounds, controller.signal, "quit"));
+        if (new Set(targets).size !== targets.length) throw new Error("Name each app only once when asking Ren to close several apps.");
+        const closed: string[] = [];
+        for (let index = 0; index < targets.length; index++) {
+          try {
+            await quitComputerTarget(script, targets[index], bounds, controller.signal);
+            closed.push(names?.[index] ?? "the app");
+          } catch (error) {
+            if (!closed.length) throw error;
+            const detail = error instanceof Error ? error.message : "Ren could not verify the closure.";
+            return { answer: `I closed ${closed.join(" and ")}, but could not close ${names?.[index] ?? "the next app"}: ${detail}`, annotations: [], followUps: [], visualLesson: undefined, reusedVisual: false, autoIllustrate: false, provider: "vision" as const };
+          }
+        }
+        return { answer: names ? `I closed ${names.join(" and ")}.` : "I closed the app.", annotations: [], followUps: [], visualLesson: undefined, reusedVisual: false, autoIllustrate: false, provider: "vision" as const };
+      } finally {
+        computerOperatorBusy = false;
+        if (activeAskRequest?.controller === controller) activeAskRequest = null;
+      }
+    }
     const explicitComputerTask = wantsComputerExecution(value.question, value.history);
-    const explicitAppQuit = wantsAppQuit(value.question);
     let implicitComputerTask: string | null = null;
     if (!explicitComputerTask && value.contextToken && mayNeedCurrentInformation(value.question, value.history)) {
       const plannerController = new AbortController();
@@ -707,7 +766,7 @@ app.whenReady().then(() => {
       if (process.platform !== "darwin") throw new Error("App control is currently available on macOS only.");
       if (!systemPreferences.isTrustedAccessibilityClient(false)) throw new Error("Enable Accessibility for Ren in macOS Settings to let it click and type in other apps.");
       const credentials = await visionCredentials();
-      if (!credentials && !explicitAppQuit) throw new Error("Connect a vision model in Ren settings to operate another app.");
+      if (!credentials) throw new Error("Connect a vision model in Ren settings to operate another app.");
       const originalTask = wantsToDelegateCurrentTask(value.question)
         ? value.history.find((turn) => turn.role === "user" && wantsGuidedWorkflow(turn.content))?.content
         : undefined;
@@ -730,29 +789,6 @@ app.whenReady().then(() => {
       let replans = 0;
       try {
         await new Promise((resolve) => setTimeout(resolve, 160));
-        if (explicitAppQuit) {
-          const names = namedAppsToQuitFromHistory(value.question, value.history);
-          if (wantsPluralAppQuit(value.question) && !names) return { answer: "Which apps should I close? Name them and I can do it.", annotations: [], followUps: [], visualLesson: undefined, reusedVisual: false, autoIllustrate: false, provider: "vision" as const };
-          const requests = names && names.length > 1 ? names.map((name) => `quit ${name} app`) : [targetRequest];
-          // Resolve every named target before closing any of them. A missing or
-          // protected app must not leave a partly completed batch by accident.
-          const targets: string[] = [];
-          for (const request of requests) targets.push(await readComputerTarget(script, request, display.bounds, controller.signal, "quit"));
-          if (new Set(targets).size !== targets.length) throw new Error("Name each app only once when asking Ren to close several apps.");
-          const closed: string[] = [];
-          for (let index = 0; index < targets.length; index++) {
-            try {
-              await activateComputerTarget(script, targets[index], display.bounds, controller.signal);
-              await quitComputerTarget(script, targets[index], display.bounds, controller.signal);
-              closed.push(names?.[index] ?? "the app");
-            } catch (error) {
-              if (!closed.length) throw error;
-              const detail = error instanceof Error ? error.message : "Ren could not verify the closure.";
-              return { answer: `I closed ${closed.join(" and ")}, but could not close ${names?.[index] ?? "the next app"}: ${detail}`, annotations: [], followUps: [], visualLesson: undefined, reusedVisual: false, autoIllustrate: false, provider: "vision" as const };
-            }
-          }
-          return { answer: names ? `I closed ${names.join(" and ")}.` : "I closed the app.", annotations: [], followUps: [], visualLesson: undefined, reusedVisual: false, autoIllustrate: false, provider: "vision" as const };
-        }
         const targetApp = await readComputerTarget(script, targetRequest, display.bounds, controller.signal);
         await activateComputerTarget(script, targetApp, display.bounds, controller.signal);
         await checkDisplayPrivacy(displayId);

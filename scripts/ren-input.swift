@@ -113,14 +113,54 @@ if action == "identity" {
     print("REN_APP_INVENTORY:\(text)")
     exit(0)
 }
-guard AXIsProcessTrusted() else {
-    fputs("Ren needs macOS Accessibility permission to operate other apps.\n", stderr)
-    exit(13)
+// Native launch follows OpenClicky's MacActions NSWorkspace workflow.
+if action == "launch-app" {
+    guard let bundle = value["expectedBundle"] as? String,
+          let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else { exit(14) }
+    let configuration = NSWorkspace.OpenConfiguration()
+    configuration.activates = true
+    var opened = false
+    var finished = false
+    NSWorkspace.shared.openApplication(at: url, configuration: configuration) { app, error in
+        opened = error == nil && app?.bundleIdentifier == bundle && app?.isTerminated == false
+        finished = true
+    }
+    let deadline = Date().addingTimeInterval(5)
+    while !finished && Date() < deadline {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+    }
+    guard opened else { exit(14) }
+    print("REN_INPUT_OK")
+    exit(0)
 }
 guard let expectedBundle = value["expectedBundle"] as? String,
       !["ai.ren.teacher", "com.openai.codex", "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "org.alacritty", "com.apple.systempreferences"].contains(expectedBundle) else {
     fputs("The active app changed or cannot be operated safely.\n", stderr)
     exit(14)
+}
+if action == "quit" {
+    guard let target = NSRunningApplication.runningApplications(withBundleIdentifier: expectedBundle).first else {
+        fputs("The active app changed or cannot be operated safely.\n", stderr)
+        exit(14)
+    }
+    guard target.terminate() else {
+        fputs("REN_QUIT_NEEDS_ATTENTION\n", stderr)
+        exit(14)
+    }
+    for _ in 0..<50 {
+        if target.isTerminated { print("REN_INPUT_OK"); exit(0) }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+    if target.isTerminated { print("REN_INPUT_OK"); exit(0) }
+    // A document with unsaved changes may leave a confirmation dialog open.
+    // Never force-quit, and never report closure until the process has exited.
+    fputs("REN_QUIT_NEEDS_ATTENTION\n", stderr)
+    exit(14)
+}
+
+guard AXIsProcessTrusted() else {
+    fputs("Ren needs macOS Accessibility permission to operate other apps.\n", stderr)
+    exit(13)
 }
 if action == "activate" {
     var target = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == expectedBundle })
@@ -183,27 +223,6 @@ if action == "activate" {
 guard apps.first?.bundle == expectedBundle,
       NSWorkspace.shared.frontmostApplication?.bundleIdentifier == expectedBundle else {
     fputs("The active app changed or cannot be operated safely.\n", stderr)
-    exit(14)
-}
-if action == "quit" {
-    guard let top = apps.first,
-          let target = NSRunningApplication(processIdentifier: top.pid),
-          target.bundleIdentifier == expectedBundle else {
-        fputs("The active app changed or cannot be operated safely.\n", stderr)
-        exit(14)
-    }
-    guard target.terminate() else {
-        fputs("REN_QUIT_NEEDS_ATTENTION\n", stderr)
-        exit(14)
-    }
-    for _ in 0..<50 {
-        if target.isTerminated { print("REN_INPUT_OK"); exit(0) }
-        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-    }
-    if target.isTerminated { print("REN_INPUT_OK"); exit(0) }
-    // A document with unsaved changes may leave a confirmation dialog open.
-    // Never force-quit, and never report closure until the process has exited.
-    fputs("REN_QUIT_NEEDS_ATTENTION\n", stderr)
     exit(14)
 }
 
