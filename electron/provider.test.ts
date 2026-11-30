@@ -39,6 +39,22 @@ describe("follow-up validation", () => {
 });
 
 describe("provider privacy boundary", () => {
+  it("does not invite invented live facts when an app lookup is unavailable", async () => {
+    const prompts: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, options: RequestInit) => {
+      const body = JSON.parse(String(options.body)) as { messages: Array<{ content: string }> };
+      prompts.push(body.messages[0].content);
+      return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify({ answer: "I can't verify the current weather.", annotations: [] }) } }] }) };
+    }));
+    const credentials = { apiKey: "test", model: "vision", baseUrl: "https://example.com/v1" };
+    try {
+      await askTeacher({ question: "What's the weather?", frames: [], history: [] }, credentials);
+      await askTeacher({ question: "What's the weather?", frames: ["data:image/png;base64,test"], history: [] }, credentials);
+      expect(prompts[0]).toContain("Never invent a current value");
+      expect(prompts[1]).toContain("never invent a current value");
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("acknowledges an actual microphone transcript without claiming raw audio access", async () => {
     const fetchCall = vi.fn();
     vi.stubGlobal("fetch", fetchCall);
