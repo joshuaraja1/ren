@@ -37,7 +37,7 @@ import { shouldUseCurrentScreen, wantsCurrentScreen, wantsSpatialGuidance } from
 import { wantsToDelegateCurrentTask, wantsGuidedWorkflow } from "./guided-workflow.js";
 import { activateComputerTarget, performComputerAction, planComputerAction, readComputerTarget, type ComputerAction } from "./computer-operator.js";
 import { targetRequestForAction, wantsComputerExecution } from "./computer-intent.js";
-import { planImplicitComputerTask, restrictImplicitComputerAction } from "./implicit-computer-task.js";
+import { mayNeedCurrentInformation, planImplicitComputerTask, restrictImplicitComputerAction } from "./implicit-computer-task.js";
 
 type Illustration = { image: string; preview: boolean; width: number; height: number; registration?: ImageRegistration };
 type ActiveVisual = { lesson: VisualLesson; displayId: number; createdAt: number; referenceImage?: string };
@@ -682,11 +682,12 @@ app.whenReady().then(() => {
     const value = parseAskRequest(request);
     const explicitComputerTask = wantsComputerExecution(value.question, value.history);
     let implicitComputerTask: string | null = null;
-    if (!explicitComputerTask && value.contextToken) {
+    if (!explicitComputerTask && value.contextToken && mayNeedCurrentInformation(value.question, value.history)) {
       const plannerController = new AbortController();
       activeAskRequest = { token: value.contextToken, controller: plannerController };
       try {
-        implicitComputerTask = await planImplicitComputerTask(value.question, value.history, await visionCredentials(), plannerController.signal).catch(() => null);
+        const credentials = await visionCredentials().catch(() => null);
+        implicitComputerTask = await planImplicitComputerTask(value.question, value.history, credentials, plannerController.signal).catch(() => null);
         if (plannerController.signal.aborted || voicePaused) throw new Error("Ren stopped before it could choose how to help.");
       } finally {
         if (activeAskRequest?.controller === plannerController) activeAskRequest = null;
