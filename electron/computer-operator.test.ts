@@ -142,6 +142,10 @@ describe("computer action boundary", () => {
     expect(wantsAppQuit(recordedRequest)).toBe(true);
     expect(wantsComputerExecution(recordedRequest)).toBe(true);
     expect(namedAppsToQuit(recordedRequest)).toEqual(["Messages", "Weather"]);
+    const recordedRestatement = "Okay, hey Ren, can you go ahead and close the weather app and the messages app fully close out of it, X them out, I don't wanna use them anymore.";
+    expect(wantsAppQuit(recordedRestatement)).toBe(true);
+    expect(wantsComputerExecution(recordedRestatement)).toBe(true);
+    expect(namedAppsToQuit(recordedRestatement)).toEqual(["weather", "messages"]);
     expect(targetRequestForAction(recordedRequest, [])).toBe(recordedRequest);
     expect(namedAppsToQuit("Can you close Messages, Weather, and Notes?")).toEqual(["Messages", "Weather", "Notes"]);
     const twoApps = [{ bundle: "com.apple.MobileSMS", name: "Messages" }, { bundle: "com.apple.weather", name: "Weather" }];

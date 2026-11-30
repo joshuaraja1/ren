@@ -38,7 +38,9 @@ export async function startSpeech(sampleRate: number, onEvent?: (event: SpeechIn
   url.searchParams.set("encoding", "linear16");
   url.searchParams.set("sample_rate", String(sampleRate));
   url.searchParams.set("eot_threshold", "0.7");
-  url.searchParams.set("eot_timeout_ms", "5000");
+  // The 5-second backstop made an otherwise complete spoken request wait
+  // several seconds before Ren could act. Keep room for a natural pause.
+  url.searchParams.set("eot_timeout_ms", "3000");
   const socket = new WebSocket(url, { headers: { Authorization: `Token ${key}` }, handshakeTimeout: 10_000 });
   const current: ActiveSpeech = { socket, budget: new RealtimeAudioBudget(sampleRate), transcript: "", endOfTurn: false };
   active = current;
