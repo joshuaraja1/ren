@@ -3,7 +3,7 @@ import type { AmbientStatus, AskResponse, ConversationTurn, DeepgramStatus, Host
 import { PcmStreamPlayer } from "./pcm-player";
 import { interactiveSceneFor } from "../electron/interactive-scene";
 import { wantsVisualCreation } from "../electron/visual-intent";
-import { confirmedWakeQuestion } from "./wake-confirmation";
+import { confirmedWakeQuestion, questionAfterLocalWake } from "./wake-confirmation";
 import { isVoiceStopCommand } from "./voice-command";
 import { detectAgentJobIntent } from "../electron/agent-job-intent";
 import { continuesGuidedWorkflow, guidedHistory, wantsGuidedWorkflow, wantsToDelegateCurrentTask } from "../electron/guided-workflow";
@@ -247,12 +247,12 @@ export function App() {
             // This is a hard maximum pause, independent of continued room audio.
             interruptProbeTimer = setTimeout(() => releaseInterruptProbe(true), 1_800);
           };
-          const wakePreRollFrames = Math.min(72, Math.max(12, Math.floor(context.sampleRate * 3 / 2048)));
-          const wakeBeforeFrames = Math.floor(context.sampleRate * 1.5 / 2048);
+          const wakePreRollFrames = Math.min(112, Math.max(12, Math.floor(context.sampleRate * 4.5 / 2048)));
+          const wakeBeforeFrames = Math.floor(context.sampleRate * 2.5 / 2048);
           // Native KWS runs asynchronously. Keep enough history to anchor the
           // cloud pre-roll to the batch that actually triggered the keyword,
           // even if later microphone frames arrive while its IPC is pending.
-          const wakeHistoryFrames = Math.max(wakePreRollFrames, Math.floor(context.sampleRate * 5.5 / 2048));
+          const wakeHistoryFrames = Math.max(wakePreRollFrames, Math.floor(context.sampleRate * 7 / 2048));
           const drainWakeQueue = async () => {
             if (drainingWake) return;
             drainingWake = true;
@@ -769,7 +769,7 @@ export function App() {
       const rawTranscript = finishedTranscript || providerTranscript?.trim() || "";
       if (session !== dictationSessionRef.current) return;
       traceVoice(rawTranscript ? "transcript_ready" : "transcript_empty");
-      const confirmedQuestion = wakeCandidate ? confirmedWakeQuestion(rawTranscript) : null;
+      const confirmedQuestion = wakeCandidate ? questionAfterLocalWake(rawTranscript) : null;
       if (wakeCandidate && confirmedQuestion === null) { wakeHandoffRef.current = false; wakeHandoffAudioRef.current = []; traceVoice("transcript_rejected"); restoreAfterRejectedWake(); return; }
       if (wakeCandidate && !confirmedQuestion) {
         const handoffAudio = wakeHandoffAudioRef.current.splice(0);
