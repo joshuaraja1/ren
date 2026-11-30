@@ -60,6 +60,9 @@ export function feedWake(samples: unknown) {
   if (!detected) return false;
   spotter.reset(stream);
   const now = Date.now();
+  // A stop command must work immediately after wake, including during the
+  // first reply. Do not let idle stop phrases delay the next ordinary wake.
+  if (detected === "STOP_REN" || detected === "ENOUGH_REN" || detected === "REN_STOP") return detected;
   if (now - lastWake < 2500) return false;
   lastWake = now;
   return detected;
