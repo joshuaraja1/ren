@@ -4,6 +4,12 @@ import type { ComputerAction } from "./computer-operator.js";
 
 type Turn = { role: "user" | "assistant"; content: string };
 type Decision = { mode?: unknown; app?: unknown; confidence?: unknown };
+const publicInformationApps = new Map([
+  ["weather", "Weather"],
+  ["stocks", "Stocks"],
+  ["news", "News"],
+]);
+const currentInformationTopic = /\b(?:weather|forecast|temperature|stock(?:s|\s+price)?|share\s+price|market\s+price|news|headlines?)\b/i;
 
 /** Implicit lookup may read a newly opened app, but never manipulate its UI. */
 export function restrictImplicitComputerAction(action: ComputerAction): ComputerAction {
@@ -20,16 +26,17 @@ export function mayNeedCurrentInformation(question: string, history: Turn[] = []
   const text = question.trim().replace(/^(?:hey|hi)\s+(?:ren|run|ran|ryan)[,.\s]+/i, "");
   if (wantsCurrentScreen(text, history)) return false;
   if (/\b(?:how to|how do|how does|why|explain|teach|walk me through|guide me|step[ -]by[ -]step|make|create|build|write|draw|design)\b/i.test(text)) return false;
-  return /^(?:what(?:'s| is| are)|how(?:'s| is| are)|where(?:'s| is)|who(?:'s| is)|when(?:'s| is)|tell me|show me|give me|check|find out|look up|can you (?:tell me|check|find out|look up))\b/i.test(text);
+  if (!currentInformationTopic.test(text) || /^what\s+(?:is|are)\s+(?:the\s+)?(?:weather|news|stocks?)\??$/i.test(text)) return false;
+  return /^(?:what(?:'s| is| are)|how(?:'s| is| are)|tell me|show me|give me|check|find out|look up|can you (?:tell me|check|find out|look up))\b/i.test(text);
 }
 
 function parseDecision(raw: unknown): { app: string } | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const value = raw as Decision;
   if (value.mode !== "operate" || typeof value.confidence !== "number" || value.confidence < 0.9 || value.confidence > 1) return null;
-  if (typeof value.app !== "string" || !/^[\p{L}\p{N}][\p{L}\p{N} .+-]{1,58}$/u.test(value.app) || value.app.trim() !== value.app) return null;
-  if (/\b(?:terminal|shell|console|settings|password|keychain|wallet|bank)\b/i.test(value.app)) return null;
-  return { app: value.app };
+  if (typeof value.app !== "string" || value.app.trim() !== value.app) return null;
+  const app = publicInformationApps.get(value.app.toLocaleLowerCase());
+  return app ? { app } : null;
 }
 
 /** Returns a read-only screen task, or lets the ordinary answer path continue. */
@@ -50,7 +57,7 @@ export async function planImplicitComputerTask(
       max_completion_tokens: 140,
       response_format: { type: "json_object" },
       messages: [
-        { role: "system", content: `You route a spoken request. Return ONLY JSON: {"mode":"answer"|"operate","app":null|string,"confidence":0.0}. Choose operate only when the user directly requests a present, time-sensitive fact that an ordinary answer cannot verify, and opening a familiar local app could provide that fact read-only. The app must be clearly associated with the request; use its ordinary short name. Choose answer for explanations, general knowledge, calculations, screen questions, hypothetical questions, requests about past or future events without a live source, or whenever unsure. Never choose a terminal, system settings, password manager, financial account, or an app that would require writing, sending, purchasing, or changing data. Examples: "What's the weather?" -> {"mode":"operate","app":"Weather","confidence":0.98}; "What is weather?" -> {"mode":"answer","app":null,"confidence":1}; "What is 2+2?" -> {"mode":"answer","app":null,"confidence":1}. No other text.` },
+        { role: "system", content: `You route a spoken request. Return ONLY JSON: {"mode":"answer"|"operate","app":null|string,"confidence":0.0}. Choose operate only when the user directly requests a present, time-sensitive fact that an ordinary answer cannot verify, and one of these local apps could provide that fact read-only: Weather, Stocks, News. Use only the exact app name from that list. Choose answer for explanations, general knowledge, calculations, screen questions, hypothetical questions, requests about past or future events without a live source, or whenever unsure. Never choose an app that would require writing, sending, purchasing, or changing data. Examples: "What's the weather?" -> {"mode":"operate","app":"Weather","confidence":0.98}; "What is weather?" -> {"mode":"answer","app":null,"confidence":1}. No other text.` },
         { role: "user", content: `Question: ${question.slice(0, 1000)}\nRecent conversation: ${JSON.stringify(history.slice(-4)).slice(0, 2000)}` },
       ],
     }),
