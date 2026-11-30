@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { activateComputerTarget, computerInputInvocation, nativeAction, parseComputerAction, performComputerAction, planComputerAction, quitComputerTarget, readComputerTarget, screenPoint, selectComputerQuitTarget, selectComputerTarget } from "./computer-operator.js";
-import { namedAppToQuit, namedAppsToQuit, targetRequestForAction, wantsAppQuit, wantsComputerExecution } from "./computer-intent.js";
+import { namedAppToQuit, namedAppsToQuit, namedAppsToQuitFromHistory, targetRequestForAction, wantsAppQuit, wantsComputerExecution } from "./computer-intent.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -146,6 +146,15 @@ describe("computer action boundary", () => {
     expect(wantsAppQuit(recordedRestatement)).toBe(true);
     expect(wantsComputerExecution(recordedRestatement)).toBe(true);
     expect(namedAppsToQuit(recordedRestatement)).toEqual(["weather", "messages"]);
+    const openedApps = [{ role: "user" as const, content: "Hey Ren, can you go ahead and open the messages app and the weather app for me?" },
+      { role: "assistant" as const, content: "I opened Messages and Weather." }];
+    const recordedFollowUp = "Okay, hey Ren, now that you've opened them up, I just saw them and I don't need to use them anymore, can you go ahead and close them for me now?";
+    expect(wantsAppQuit(recordedFollowUp)).toBe(true);
+    expect(wantsComputerExecution(recordedFollowUp)).toBe(true);
+    expect(namedAppsToQuitFromHistory(recordedFollowUp, openedApps)).toEqual(["messages", "weather"]);
+    expect(namedAppsToQuitFromHistory("Hey Ren, can you just close the two apps for me?", openedApps)).toEqual(["messages", "weather"]);
+    expect(namedAppsToQuitFromHistory("Hey Ren, can you close the two apps for me?", openedApps)).toEqual(["messages", "weather"]);
+    expect(namedAppsToQuitFromHistory("Can you close them?", [])).toBeNull();
     expect(targetRequestForAction(recordedRequest, [])).toBe(recordedRequest);
     expect(namedAppsToQuit("Can you close Messages, Weather, and Notes?")).toEqual(["Messages", "Weather", "Notes"]);
     const twoApps = [{ bundle: "com.apple.MobileSMS", name: "Messages" }, { bundle: "com.apple.weather", name: "Weather" }];
@@ -165,6 +174,8 @@ describe("computer action boundary", () => {
     expect(wantsAppQuit("Close the Messages window and Weather app")).toBe(false);
     expect(wantsAppQuit("Can you tell me how to close the Weather app?")).toBe(false);
     expect(wantsAppQuit("I just closed the Weather app.")).toBe(false);
+    expect(wantsAppQuit("How do I close the two apps?")).toBe(false);
+    expect(wantsAppQuit("I can't close them for you.")).toBe(false);
     expect(wantsComputerExecution("How do I close the Weather app?")).toBe(false);
     const history = [
       { role: "user" as const, content: "Open Weather app and tell me what it shows" },

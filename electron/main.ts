@@ -36,7 +36,7 @@ import { consumeAgentJobCapture } from "./agent-job-capture.js";
 import { shouldUseCurrentScreen, wantsCurrentScreen, wantsSpatialGuidance } from "./screen-intent.js";
 import { wantsToDelegateCurrentTask, wantsGuidedWorkflow } from "./guided-workflow.js";
 import { activateComputerTarget, performComputerAction, planComputerAction, quitComputerTarget, readComputerTarget, type ComputerAction } from "./computer-operator.js";
-import { namedAppsToQuit, targetRequestForAction, wantsAppQuit, wantsComputerExecution } from "./computer-intent.js";
+import { namedAppsToQuitFromHistory, targetRequestForAction, wantsAppQuit, wantsComputerExecution, wantsPluralAppQuit } from "./computer-intent.js";
 import { mayNeedCurrentInformation, planImplicitComputerTask, restrictImplicitComputerAction } from "./implicit-computer-task.js";
 
 type Illustration = { image: string; preview: boolean; width: number; height: number; registration?: ImageRegistration };
@@ -731,7 +731,8 @@ app.whenReady().then(() => {
       try {
         await new Promise((resolve) => setTimeout(resolve, 160));
         if (explicitAppQuit) {
-          const names = namedAppsToQuit(value.question);
+          const names = namedAppsToQuitFromHistory(value.question, value.history);
+          if (wantsPluralAppQuit(value.question) && !names) return { answer: "Which apps should I close? Name them and I can do it.", annotations: [], followUps: [], visualLesson: undefined, reusedVisual: false, autoIllustrate: false, provider: "vision" as const };
           const requests = names && names.length > 1 ? names.map((name) => `quit ${name} app`) : [targetRequest];
           // Resolve every named target before closing any of them. A missing or
           // protected app must not leave a partly completed batch by accident.
