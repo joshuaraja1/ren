@@ -137,6 +137,35 @@ afterEach(() => {
 });
 
 describe("voice interruption and follow-ups", () => {
+  it("clears a failed request from the sliver and keeps voice available", async () => {
+    let now = 10_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const errorTimeouts: Array<() => void> = [];
+    const realSetTimeout = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation((handler, timeout, ...args) => {
+      if (timeout === 8_000 && typeof handler === "function") {
+        errorTimeouts.push(() => (handler as (...values: unknown[]) => void)(...args));
+        return 0 as ReturnType<typeof setTimeout>;
+      }
+      return realSetTimeout(handler, timeout, ...args);
+    });
+    const ask = vi.fn(async () => { throw new Error("The app could not be closed."); });
+    const harness = makeHarness(["Close the two apps"], ask as RenBridge["ask"]);
+    harness.renderApp();
+    await waitFor(() => expect(harness.processAudio).toBeTypeOf("function"));
+    harness.activate();
+    await waitFor(() => expect(harness.speechStart).toHaveBeenCalledOnce());
+    harness.feedFrames(3);
+    now += 2_100;
+    harness.silence();
+    await waitFor(() => expect(ask).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.getByRole("button", { name: /start speaking to ren/i })).toHaveTextContent("Needs attention"));
+    expect(errorTimeouts).toHaveLength(1);
+    act(() => errorTimeouts[0]());
+    expect(screen.getByRole("button", { name: /start speaking to ren/i })).toHaveTextContent("Follow up");
+    expect(harness.voiceDiagnostic.mock.calls.map(([stage]) => stage)).toContain("request_failed");
+  });
+
   it("stops retrying the wake engine after a native feed failure", async () => {
     const ask = vi.fn(async () => response("unused"));
     const harness = makeHarness([], ask as RenBridge["ask"]);

@@ -89,6 +89,7 @@ export function App() {
   const suppressSpeechUntilRef = useRef(0);
   const collapseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requestErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const messagesRef = useRef<Message[]>([]);
   const guidedTaskRef = useRef<string | null>(null);
   const nativeWakeRef = useRef(false);
@@ -1086,6 +1087,8 @@ export function App() {
 
   async function askQuestion(rawQuestion: string, fromVoice = false) {
     const clean = rawQuestion.trim(); if (!clean) return;
+    if (requestErrorTimerRef.current) clearTimeout(requestErrorTimerRef.current);
+    requestErrorTimerRef.current = null;
     if (/^(?:cancel|stop) (?:the |my )?(?:agent )?job[.!?]*$/i.test(clean) && agentJobIdRef.current && window.ren?.cancelAgentJob) {
       interruptCurrentResponse();
       setMessages((current) => [...current,
@@ -1162,8 +1165,17 @@ export function App() {
       if (generation !== askGenerationRef.current) return;
       if (fromVoice) traceVoice("request_failed");
       if (fromVoice) traceVoice("error");
-      setError(friendlyAskError(reason));
+      const message = friendlyAskError(reason);
+      setError(message);
       returnToWakeMode();
+      // A failed request must not leave the minimal sliver saying "Needs
+      // attention" forever. Show the error briefly, then return to Ready.
+      showCompanion();
+      requestErrorTimerRef.current = setTimeout(() => {
+        requestErrorTimerRef.current = null;
+        setError((current) => current === message ? "" : current);
+        hideCompanionSoon();
+      }, 8_000);
     }
     finally { if (generation === askGenerationRef.current) { askingRef.current = false; activeAskTokenRef.current = null; } }
   }
