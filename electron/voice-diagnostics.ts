@@ -3,7 +3,7 @@ import { closeSync, fstatSync, ftruncateSync, mkdirSync, openSync, writeSync } f
 import { join } from "node:path";
 
 const stages = new Set([
-  "wake_detected", "dictation_started", "transcript_ready", "transcript_empty",
+  "wake_detected", "stop_detected", "dictation_started", "transcript_ready", "transcript_empty",
   "transcript_rejected", "request_sent", "answer_ready", "playback_requested",
   "playback_started", "playback_done", "followup_open", "followup_voice_detected",
   "followup_expired", "wake_failed", "dictation_failed", "dictation_feed_failed",

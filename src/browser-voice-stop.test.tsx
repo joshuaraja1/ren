@@ -13,7 +13,7 @@ describe("local browser recognition fallback", () => {
     (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition = originalRecognition;
   });
 
-  it.each(["stop", "that's enough"])("ends a conversation when the user says %s", async (transcript) => {
+  it.each(["stop", "that's enough", "Hey Ren, stop", "Enough Ren"])("ends a conversation when the user says %s", async (transcript) => {
     let recognition: FakeRecognition | undefined;
     class FakeRecognition {
       continuous = false;
