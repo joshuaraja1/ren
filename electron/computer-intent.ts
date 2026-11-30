@@ -16,6 +16,11 @@ function appQuitSubjects(question: string): string[] | null {
   const command = question.trim()
     .replace(/^(?:hey|hi)\s+(?:ren|run|ran|ryan)[,.\s]+/i, "")
     .replace(/^(?:(?:okay|ok|alright|now|then|and then|and|so|well)[,\s]+){1,3}/i, "")
+    .replace(/^(?:hey|hi)\s+(?:ren|run|ran|ryan)[,.\s]+/i, "")
+    // Spoken users often restate what "close" means after naming the apps.
+    // Keep the named targets; do not let the explanatory tail send the action
+    // to the general answer model, which cannot execute it.
+    .replace(/[,\s]+(?:fully|completely)?\s*close\s+out\s+of\s+(?:it|them)\b.*$/i, "")
     .trim();
   if (/^(?:how|where|why|what|explain|describe|teach|tell me|show me|walk me through|guide me through)\b/i.test(command)) return null;
   const match = command.match(/^(?:(?:please|can you|could you|would you|will you|i want you to|i need you to)\s+)?(?:(?:go ahead and|just|also|please)\s+)?(?:close(?: out)?|quit|exit|shut down)\s+(.+?)(?:[,\s]+for me)?(?:[,\s]+now)?(?:[,\s]+please)?[?.!]*$/i);

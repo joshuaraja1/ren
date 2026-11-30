@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { vi } from "vitest";
 
-const state = vi.hoisted(() => ({ key: "test-key", sockets: [] as Array<{ sent: unknown[]; emit: (name: string, value?: unknown) => void; close: () => void }> }));
+const state = vi.hoisted(() => ({ key: "test-key", sockets: [] as Array<{ url: URL; sent: unknown[]; emit: (name: string, value?: unknown) => void; close: () => void }> }));
 vi.mock("./deepgram-settings.js", () => ({ deepgramKey: async () => state.key }));
 vi.mock("ws", async () => {
   const { EventEmitter } = await import("node:events");
@@ -28,6 +28,7 @@ describe("Deepgram dictation", () => {
     expect(await speechAvailable()).toBe(true);
     expect(await startSpeech(48000)).toBe(true);
     const socket = state.sockets[0];
+    expect(socket.url.searchParams.get("eot_timeout_ms")).toBe("3000");
     expect(await feedSpeech([-1, 0, 1])).toBe(true);
     expect(Buffer.isBuffer(socket.sent[0])).toBe(true);
     expect((socket.sent[0] as Buffer).readInt16LE(0)).toBe(-32768);
