@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync, sign as signBytes } from "node:crypto";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -57,12 +57,39 @@ it("orders large version components without losing integer precision", () => {
   const fingerprint = createHash("sha256").update(readFileSync(publicPath)).digest("hex");
   const old = join(root, "old"), current = join(root, "current");
   mkdirSync(old); mkdirSync(current);
-  writeFileSync(join(old, "old.deb"), "old");
-  writeFileSync(join(current, "current.deb"), "current");
+  writeFileSync(join(old, "Ren-9007199254740992.0.0-linux-x64.deb"), "old");
+  writeFileSync(join(current, "Ren-9007199254740993.0.0-linux-x64.deb"), "current");
   const run = (...args: string[]) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
   const commit = "a".repeat(40);
   expect(run("sign", old, "9007199254740992.0.0", "linux", "x64", commit, privatePath).status).toBe(0);
   expect(run("sign", current, "9007199254740993.0.0", "linux", "x64", commit, privatePath).status).toBe(0);
   expect(run("update", old, current, publicPath, fingerprint).status).toBe(0);
   expect(run("rollback", current, old, publicPath, fingerprint).status).toBe(0);
+});
+
+it("rejects a package whose filename disagrees with the signed platform or version", () => {
+  const root = mkdtempSync(join(tmpdir(), "ren-release-name-"));
+  roots.push(root);
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const privatePath = join(root, "release.key");
+  writeFileSync(privatePath, privateKey.export({ type: "pkcs8", format: "pem" }));
+  const directory = join(root, "candidate");
+  mkdirSync(directory);
+  const run = (...args: string[]) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
+  const sign = (platform: string, version: string) => run("sign", directory, version, platform, "arm64", "a".repeat(40), privatePath);
+  writeFileSync(join(directory, "Ren-0.1.0-mac-arm64.dmg"), "package");
+  expect(sign("win32", "0.1.0").status).not.toBe(0);
+  expect(sign("darwin", "0.2.0").status).not.toBe(0);
+  expect(sign("darwin", "0.1.0").status).toBe(0);
+
+  const publicPath = join(root, "release.pub");
+  writeFileSync(publicPath, publicKey.export({ type: "spki", format: "pem" }));
+  const fingerprint = createHash("sha256").update(readFileSync(publicPath)).digest("hex");
+  const indexPath = join(directory, "release-index.json");
+  const index = JSON.parse(readFileSync(indexPath, "utf8"));
+  index.platform = "win32";
+  const bytes = Buffer.from(`${JSON.stringify(index, null, 2)}\n`);
+  writeFileSync(indexPath, bytes);
+  writeFileSync(join(directory, "release-index.sig"), `${signBytes(null, bytes, privateKey).toString("hex")}\n`);
+  expect(run("verify", directory, publicPath, fingerprint).status).not.toBe(0);
 });
