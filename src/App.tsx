@@ -255,13 +255,13 @@ export function App() {
                   voiceTraceIdRef.current = crypto.randomUUID();
                   // A two-word local stop keyword only cancels active work.
                   // No room audio is sent to the cloud for this command.
-                  if ((keyword === "STOP_REN" || keyword === "ENOUGH_REN")
+                  if ((keyword === "STOP_REN" || keyword === "ENOUGH_REN" || keyword === "REN_STOP")
                     && (speechCancelRef.current || askingRef.current || agentJobIdRef.current)) {
                     wakeQueue.length = 0;
                     void endVoiceConversation();
                     break;
                   }
-                  if (keyword === "STOP_REN" || keyword === "ENOUGH_REN") continue;
+                  if (keyword === "STOP_REN" || keyword === "ENOUGH_REN" || keyword === "REN_STOP") continue;
                   traceVoice("wake_detected");
                   wakeQueue.length = 0;
                   if (nativeSpeechRef.current) void startNativeDictation(recentAudio.slice(), false, true);

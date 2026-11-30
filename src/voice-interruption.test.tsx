@@ -175,7 +175,7 @@ describe("voice interruption and follow-ups", () => {
     expect(ask).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["STOP_REN", "ENOUGH_REN"])("cancels playback immediately for local %s", async (keyword) => {
+  it.each(["STOP_REN", "ENOUGH_REN", "REN_STOP"])("cancels playback immediately for local %s", async (keyword) => {
     let now = 10_000;
     vi.spyOn(Date, "now").mockImplementation(() => now);
     const ask = vi.fn(async () => response("A long explanation."));
