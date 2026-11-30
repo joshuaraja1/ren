@@ -85,7 +85,30 @@ if action == "identity" {
         guard let bundle = app.bundleIdentifier, let name = app.localizedName else { return nil }
         return ["bundle": bundle, "name": name]
     }
-    guard let json = try? JSONSerialization.data(withJSONObject: ["visible": visible, "running": running]),
+    // Inventory only application bundles in the usual local install locations.
+    // The caller chooses a named bundle; no path or app list is sent to the model.
+    var installed: [[String: String]] = []
+    var seenBundles: Set<String> = []
+    let roots = ["/Applications", NSHomeDirectory() + "/Applications", "/System/Applications"]
+    for rootPath in roots {
+        let root = URL(fileURLWithPath: rootPath, isDirectory: true)
+        guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
+        for case let url as URL in enumerator {
+            if url.pathComponents.count - root.pathComponents.count > 3 {
+                enumerator.skipDescendants()
+                continue
+            }
+            guard url.pathExtension.lowercased() == "app" else { continue }
+            enumerator.skipDescendants()
+            guard let appBundle = Bundle(url: url), let bundle = appBundle.bundleIdentifier,
+                  !bundle.isEmpty, seenBundles.insert(bundle).inserted else { continue }
+            let name = (appBundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+                ?? (appBundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
+                ?? url.deletingPathExtension().lastPathComponent
+            installed.append(["bundle": bundle, "name": name])
+        }
+    }
+    guard let json = try? JSONSerialization.data(withJSONObject: ["visible": visible, "running": running, "installed": installed]),
           let text = String(data: json, encoding: .utf8) else { exit(2) }
     print("REN_APP_INVENTORY:\(text)")
     exit(0)
@@ -100,16 +123,35 @@ guard let expectedBundle = value["expectedBundle"] as? String,
     exit(14)
 }
 if action == "activate" {
-    guard let target = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == expectedBundle }) else {
-        fputs("REN_TARGET_ACTIVATION_DENIED\n", stderr)
-        exit(14)
+    var target = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == expectedBundle })
+    if target == nil {
+        guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: expectedBundle) else {
+            fputs("REN_TARGET_ACTIVATION_DENIED\n", stderr)
+            exit(14)
+        }
+        var launchFinished = false
+        var launchError: Error?
+        NSWorkspace.shared.openApplication(at: appURL, configuration: NSWorkspace.OpenConfiguration()) { app, error in
+            target = app
+            launchError = error
+            launchFinished = true
+        }
+        for _ in 0..<50 {
+            if launchFinished { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        if !launchFinished || launchError != nil {
+            fputs("REN_TARGET_ACTIVATION_DENIED\n", stderr)
+            exit(14)
+        }
+        if target == nil { target = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == expectedBundle }) }
     }
     func targetIsReady() -> Bool {
         NSWorkspace.shared.frontmostApplication?.bundleIdentifier == expectedBundle &&
         visibleApps().first?.bundle == expectedBundle
     }
     func waitForTarget() -> Bool {
-        for _ in 0..<10 {
+        for _ in 0..<50 {
             if targetIsReady() { return true }
             // NSWorkspace updates its frontmost-app state through the run loop.
             // Sleeping this short-lived helper can leave that state stale even
@@ -125,7 +167,7 @@ if action == "activate" {
     if NSWorkspace.shared.frontmostApplication?.bundleIdentifier != expectedBundle {
         // Do not raise every window: doing so can replace the tab or document
         // that was in view when Ren captured the screen.
-        _ = target.activate(options: [])
+        _ = target?.activate(options: [])
     }
     if waitForTarget() {
         print("REN_INPUT_OK")

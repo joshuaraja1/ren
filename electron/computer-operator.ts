@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { VisionCredentials } from "./vision-settings.js";
 import type { Bounds } from "./display-geometry.js";
-import { mentionsNamedTarget } from "./computer-intent.js";
+import { mentionsNamedTarget, wantsAppLaunch } from "./computer-intent.js";
 
 const execFileAsync = promisify(execFile);
 const blockedApps = new Set(["ai.ren.teacher", "com.openai.codex", "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "org.alacritty", "com.apple.systempreferences"]);
@@ -77,13 +77,13 @@ export async function planComputerAction(task: string, screenshot: string, recen
 
 type AppIdentity = { bundle: string; name: string };
 const validApp = (item: AppIdentity): boolean => Boolean(item && typeof item.bundle === "string" && typeof item.name === "string" && /^[\w.-]{3,160}$/.test(item.bundle) && item.name.trim());
-function matchingApps(task: string, apps: AppIdentity[]): AppIdentity[] {
+function matchingApps(task: string, apps: AppIdentity[], allowPartial = true): AppIdentity[] {
   const matchesName = (item: AppIdentity) => {
     const name = item.name.trim();
     return name.length >= 3 && new RegExp(`(?:^|[^\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|[^\\p{L}\\p{N}])`, "iu").test(task);
   };
   let named = apps.filter(matchesName);
-  if (named.length === 0) {
+  if (named.length === 0 && allowPartial) {
     named = apps.filter((item) => item.name.split(/[^\p{L}\p{N}]+/u).some((word) =>
       word.length >= 4 && !/^(app|open|file|software|desktop|window|windows)$/i.test(word) &&
       new RegExp(`(?:^|[^\\p{L}\\p{N}])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|[^\\p{L}\\p{N}])`, "iu").test(task)));
@@ -91,28 +91,40 @@ function matchingApps(task: string, apps: AppIdentity[]): AppIdentity[] {
   return named;
 }
 
-export function selectComputerTarget(task: string, apps: AppIdentity[], runningApps: AppIdentity[] = apps): string {
+export function selectComputerTarget(task: string, apps: AppIdentity[], runningApps: AppIdentity[] = apps, installedApps: AppIdentity[] = []): string {
+  const targetTask = task.replace(/^(?:(?:hey|hi)\s+)?(?:ren|run|ran|ryan)[,.:;\s]+/i, "");
   const visible = apps.filter(validApp);
   const running = runningApps.filter(validApp);
-  const namedRunning = matchingApps(task, running);
+  const installed = installedApps.filter(validApp);
+  const namedRunning = matchingApps(targetTask, running);
   const operableNamed = namedRunning.filter((item) => !blockedApps.has(item.bundle));
-  if (operableNamed.length === 0 && namedRunning.length > 0) throw new Error("Ren cannot operate that app through screen coordinates.");
   // A named app can be in another macOS Space. Activation must bring a window
   // onto the captured display before the operator sees or touches it.
   if (operableNamed.length === 1) return operableNamed[0].bundle;
   if (operableNamed.length > 1) throw new Error("More than one named app is running. Specify which one Ren should use.");
-  const named = matchingApps(task, visible.filter((item) => !blockedApps.has(item.bundle)));
+  const named = matchingApps(targetTask, visible.filter((item) => !blockedApps.has(item.bundle)));
   if (named.length === 1) return named[0].bundle;
   if (named.length > 1) throw new Error("More than one named app is visible. Specify which one Ren should use.");
+  // A word in an ordinary task must not silently pick a closed app from the
+  // much larger installed-app list. Launch only when the user named a target.
+  const namedInstalled = wantsAppLaunch(targetTask) || mentionsNamedTarget(targetTask)
+    ? matchingApps(targetTask, installed.filter((item) => !blockedApps.has(item.bundle)), false) : [];
+  if (namedInstalled.length === 1) return namedInstalled[0].bundle;
+  if (namedInstalled.length > 1) throw new Error("More than one installed app matches the request. Specify which one Ren should use.");
   // A site such as ChatGPT may be named in a request even though its window is
   // owned by Safari or Chrome. For an explicit web-field task, use the visible
   // browser; the operator still checks the screenshot before every action.
-  if (/\b(?:text\s*box|search\s*box|chat\s*box|input\s*field|comment\s*field|web(?:site|page)|browser\s*tab)\b/i.test(task)) {
+  if (/\b(?:text\s*box|search\s*box|chat\s*box|input\s*field|comment\s*field|web(?:site|page)|browser\s*tab|google\s+docs?)\b/i.test(targetTask)) {
     const visibleBrowsers = visible.filter((item) => browsers.has(item.bundle));
     if (visibleBrowsers.length > 1) throw new Error("More than one browser is visible. Name the browser you want Ren to use.");
     if (visibleBrowsers.length === 1) return visibleBrowsers[0].bundle;
   }
-  if (mentionsNamedTarget(task)) throw new Error("Open the named app you want Ren to use, then try again.");
+  if (namedRunning.length > 0 || matchingApps(targetTask, visible).some((item) => blockedApps.has(item.bundle))
+    || matchingApps(targetTask, installed, false).some((item) => blockedApps.has(item.bundle))) throw new Error("Ren cannot operate that app through screen coordinates.");
+  if (wantsAppLaunch(targetTask) && !/\b(?:file|document|menu|tab|page|folder|window|link)\b/i.test(targetTask)) {
+    throw new Error("Ren could not find the named app on this Mac. Open or install it, then try again.");
+  }
+  if (mentionsNamedTarget(targetTask)) throw new Error("Open the named app you want Ren to use, then try again.");
   const top = visible[0];
   if (!top?.bundle) throw new Error("Open the app you want Ren to operate, then ask again.");
   if (blockedApps.has(top.bundle)) throw new Error("Keep the app you want Ren to use visible behind Ren, then try again.");
@@ -129,10 +141,10 @@ export async function readComputerTarget(scriptPath: string, task: string, bound
   }
   const json = stdout.match(/^REN_APP_INVENTORY:(.+)$/m)?.[1];
   if (!json) throw new Error("Open the app you want Ren to operate, then ask again.");
-  let inventory: { visible: AppIdentity[]; running: AppIdentity[] };
+  let inventory: { visible: AppIdentity[]; running: AppIdentity[]; installed?: AppIdentity[] };
   try { inventory = JSON.parse(json) as typeof inventory; } catch { throw new Error("Ren could not identify the visible app. Please try again."); }
-  if (!Array.isArray(inventory?.visible) || !Array.isArray(inventory?.running)) throw new Error("Ren could not identify the visible app. Please try again.");
-  return selectComputerTarget(task, inventory.visible, inventory.running);
+  if (!Array.isArray(inventory?.visible) || !Array.isArray(inventory?.running) || !Array.isArray(inventory?.installed)) throw new Error("Ren could not identify the available apps. Please try again.");
+  return selectComputerTarget(task, inventory.visible, inventory.running, inventory.installed);
 }
 
 export async function activateComputerTarget(scriptPath: string, expectedBundle: string, bounds: Bounds, signal?: AbortSignal): Promise<void> {
