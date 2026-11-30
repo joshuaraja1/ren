@@ -35,8 +35,8 @@ import { AgentJobManager } from "./agent-jobs.js";
 import { consumeAgentJobCapture } from "./agent-job-capture.js";
 import { shouldUseCurrentScreen, wantsCurrentScreen, wantsSpatialGuidance } from "./screen-intent.js";
 import { wantsToDelegateCurrentTask, wantsGuidedWorkflow } from "./guided-workflow.js";
-import { activateComputerTarget, performComputerAction, planComputerAction, readComputerTarget, type ComputerAction } from "./computer-operator.js";
-import { targetRequestForAction, wantsComputerExecution } from "./computer-intent.js";
+import { activateComputerTarget, performComputerAction, planComputerAction, quitComputerTarget, readComputerTarget, type ComputerAction } from "./computer-operator.js";
+import { targetRequestForAction, wantsAppQuit, wantsComputerExecution } from "./computer-intent.js";
 import { mayNeedCurrentInformation, planImplicitComputerTask, restrictImplicitComputerAction } from "./implicit-computer-task.js";
 
 type Illustration = { image: string; preview: boolean; width: number; height: number; registration?: ImageRegistration };
@@ -681,6 +681,7 @@ app.whenReady().then(() => {
     if (voicePaused) throw new Error("Ren is paused. Resume it before asking.");
     const value = parseAskRequest(request);
     const explicitComputerTask = wantsComputerExecution(value.question, value.history);
+    const explicitAppQuit = wantsAppQuit(value.question);
     let implicitComputerTask: string | null = null;
     if (!explicitComputerTask && value.contextToken && mayNeedCurrentInformation(value.question, value.history)) {
       const plannerController = new AbortController();
@@ -706,7 +707,7 @@ app.whenReady().then(() => {
       if (process.platform !== "darwin") throw new Error("App control is currently available on macOS only.");
       if (!systemPreferences.isTrustedAccessibilityClient(false)) throw new Error("Enable Accessibility for Ren in macOS Settings to let it click and type in other apps.");
       const credentials = await visionCredentials();
-      if (!credentials) throw new Error("Connect a vision model in Ren settings to operate another app.");
+      if (!credentials && !explicitAppQuit) throw new Error("Connect a vision model in Ren settings to operate another app.");
       const originalTask = wantsToDelegateCurrentTask(value.question)
         ? value.history.find((turn) => turn.role === "user" && wantsGuidedWorkflow(turn.content))?.content
         : undefined;
@@ -729,8 +730,12 @@ app.whenReady().then(() => {
       let replans = 0;
       try {
         await new Promise((resolve) => setTimeout(resolve, 160));
-        const targetApp = await readComputerTarget(script, targetRequest, display.bounds, controller.signal);
+        const targetApp = await readComputerTarget(script, targetRequest, display.bounds, controller.signal, explicitAppQuit ? "quit" : "operate");
         await activateComputerTarget(script, targetApp, display.bounds, controller.signal);
+        if (explicitAppQuit) {
+          await quitComputerTarget(script, targetApp, display.bounds, controller.signal);
+          return { answer: "I closed the app.", annotations: [], followUps: [], visualLesson: undefined, reusedVisual: false, autoIllustrate: false, provider: "vision" as const };
+        }
         await checkDisplayPrivacy(displayId);
         const initialScreen = await captureDisplay(displayId, captured.thumbnailSize);
         if (!initialScreen) throw new Error("Ren could not view the requested app after bringing it forward.");
@@ -742,7 +747,7 @@ app.whenReady().then(() => {
           if (controller.signal.aborted || voicePaused) throw new Error("Ren stopped operating the app.");
           if (!screen.getAllDisplays().some((item) => item.id === displayId && JSON.stringify(item.bounds) === JSON.stringify(display.bounds))) throw new Error("The display changed during this task.");
           await checkDisplayPrivacy(displayId);
-          const proposedAction = await planComputerAction(task, image, actions, credentials, controller.signal);
+          const proposedAction = await planComputerAction(task, image, actions, credentials!, controller.signal);
           const action = implicitComputerTask ? restrictImplicitComputerAction(proposedAction) : proposedAction;
           await activateComputerTarget(script, targetApp, display.bounds, controller.signal);
           const beforeAction = await captureDisplay(displayId, captured.thumbnailSize);

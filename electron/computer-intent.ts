@@ -11,10 +11,19 @@ export function wantsAppLaunch(question: string): boolean {
     || /\b(?:i want|i need|i(?:'d| would) like)\s+(?:you|ren)\s+to\s+(?:open|launch|bring up|switch to)\s+(?:(?:the|my|your)\s+)?[a-z0-9]/i.test(command);
 }
 
+/** A request to quit an application, as opposed to closing a document or tab. */
+export function wantsAppQuit(question: string): boolean {
+  const command = question.trim().replace(/^(?:hey|hi)\s+(?:ren|run|ran|ryan)[,.\s]+/i, "").trim();
+  if (/^(?:how|where|why|what|explain|describe|teach|tell me|show me|walk me through|guide me through)\b/i.test(command)) return false;
+  return /^(?:(?:please|can you|could you|would you|will you|i want you to|i need you to)\s+)?(?:go ahead and\s+)?(?:close|quit|exit|shut down)\s+(?:(?:the|my|this|that)\s+)?(?:app|application|program|it|[a-z0-9][\w.+-]*(?:\s+[a-z0-9][\w.+-]*){0,3}(?:\s+(?:app|application|program))?)(?:\s+for me)?[?.!\s]*$/i.test(command)
+    && !/\b(?:file|document|window|tab|page|folder|menu|dialog|account)\b/i.test(command);
+}
+
 /** Keep a short action follow-up in the same app or web field as the prior turn. */
 export function targetRequestForAction(question: string, history: { role: "user" | "assistant"; content: string }[]): string {
   const namesTarget = (text: string) => mentionsNamedTarget(text)
     || wantsAppLaunch(text)
+    || (wantsAppQuit(text) && !/\b(?:close|quit|exit|shut down)\s+(?:(?:the|my|this|that)\s+)?(?:app|application|program|it)(?:\s+for me)?[?.!\s]*$/i.test(text))
     || /\b(?:in|into|on)\s+(?:(?:a|an|the|my|your)\s+)?(?:google\s+docs?|notes?|pages?|sheets?|slides?|document)\b/i.test(text)
     || /\b(?:text|search|chat)\s*box\b|\b(?:input|comment)\s*field\b/i.test(text)
     || /\b(?:in|using)\s+(?:the|my)\s+[A-Z][\w.+-]{2,}\b/.test(text);
@@ -31,7 +40,8 @@ export function targetRequestForAction(question: string, history: { role: "user"
 export function wantsComputerExecution(question: string, history: { role: "user" | "assistant"; content: string }[] = []): boolean {
   const command = question.trim().replace(/^(?:hey|hi)\s+(?:ren|run|ran|ryan)[,.\s]+/i, "").trim();
   const appLaunch = wantsAppLaunch(command);
-  if (!appLaunch && /^(?:how|where|why|what|(?:(?:can|could|would|will) you\s+)?(?:explain|describe|teach|tell me|show me|walk me through|guide me through|help me understand))\b/i.test(command)) return false;
+  const appQuit = wantsAppQuit(command);
+  if (!appLaunch && !appQuit && /^(?:how|where|why|what|(?:(?:can|could|would|will) you\s+)?(?:explain|describe|teach|tell me|show me|walk me through|guide me through|help me understand))\b/i.test(command)) return false;
   // A short second utterance often omits both "for me" and the app name. It
   // must still reach the same screen operator as the first explicit typing task.
   const directTyping = /^(?:(?:please|could you please)\s+)?(?:(?:can|could|would|will)\s+you\s+|i(?:'d| would) like you to\s+)?(?:go ahead and\s+)?(?:type|enter|paste)\b(?!\s+of\b)/i.test(command);
@@ -46,5 +56,5 @@ export function wantsComputerExecution(question: string, history: { role: "user"
   const embeddedDelegation = /\b(?:can|could|will|would) you\s+(?:do|make|create|build|finish|run)\s+(?:it|that|this)\s+for me\b/i.test(question);
   const followup = /^(?:(?:can|could|will|would) you\s+|please\s+)?(?:do|make|create|build|finish|run)\s+(?:it|that|this|the model|the analysis)\s+(?:for me|yourself)[?.! ]*$/i.test(question.trim())
     && history.some((turn) => turn.role === "user" && /\b(?:walk me through|guide me through|step[ -]by[ -]step|show me how to)\b/i.test(turn.content));
-  return appLaunch || directTyping || writeInField || writeInDocument || visibleAction || inApp || anaphoric || embeddedDelegation || followup;
+  return appLaunch || appQuit || directTyping || writeInField || writeInDocument || visibleAction || inApp || anaphoric || embeddedDelegation || followup;
 }

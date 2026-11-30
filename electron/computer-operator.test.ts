@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { activateComputerTarget, computerInputInvocation, nativeAction, parseComputerAction, performComputerAction, planComputerAction, readComputerTarget, screenPoint, selectComputerTarget } from "./computer-operator.js";
-import { targetRequestForAction, wantsComputerExecution } from "./computer-intent.js";
+import { activateComputerTarget, computerInputInvocation, nativeAction, parseComputerAction, performComputerAction, planComputerAction, quitComputerTarget, readComputerTarget, screenPoint, selectComputerQuitTarget, selectComputerTarget } from "./computer-operator.js";
+import { targetRequestForAction, wantsAppQuit, wantsComputerExecution } from "./computer-intent.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -121,6 +121,37 @@ describe("computer action boundary", () => {
     await expect(readComputerTarget(missing, "Type hello", bounds)).rejects.toThrow(/could not identify/);
     await expect(activateComputerTarget(missing, "com.apple.TextEdit", bounds)).rejects.toThrow(/could not activate/);
     await expect(performComputerAction({ action: "type", text: "hello" }, bounds, missing, "com.apple.TextEdit")).rejects.toThrow(/could not perform/);
+    await expect(quitComputerTarget(missing, "com.apple.TextEdit", bounds)).rejects.toThrow(/could not verify/);
+    await expect(quitComputerTarget(missing, "ai.ren.teacher", bounds)).rejects.toThrow(/cannot close/);
+  });
+
+  it("routes a quit request to the running app without launching a closed app", () => {
+    const visible = [{ bundle: "com.apple.Safari", name: "Safari" }, { bundle: "com.apple.weather", name: "Weather" }];
+    const running = [...visible, { bundle: "ai.ren.teacher", name: "Ren" }];
+    expect(wantsAppQuit("Hey Ren, close the app")).toBe(true);
+    expect(wantsAppQuit("Can you quit Weather app?")).toBe(true);
+    expect(wantsAppQuit("Can you close the Weather app for me?")).toBe(true);
+    expect(wantsAppQuit("Close it for me")).toBe(true);
+    expect(wantsComputerExecution("Close Weather app")).toBe(true);
+    expect(wantsAppQuit("How do I close the app? ")).toBe(false);
+    expect(wantsAppQuit("Close the window")).toBe(false);
+    expect(wantsAppQuit("Close the document in Weather")).toBe(false);
+    const history = [
+      { role: "user" as const, content: "Open Weather app and tell me what it shows" },
+      { role: "assistant" as const, content: "Weather is showing Chicago" },
+    ];
+    const context = targetRequestForAction("Close the app", history);
+    expect(context).toBe(history[0].content);
+    expect(targetRequestForAction("Close it for me", history)).toBe(history[0].content);
+    expect(selectComputerQuitTarget(context, visible, running)).toBe("com.apple.weather");
+    expect(targetRequestForAction("Close Safari app", history)).toBe("Close Safari app");
+    expect(selectComputerQuitTarget("Close Safari app", visible, running)).toBe("com.apple.Safari");
+    expect(selectComputerQuitTarget("Can you close the Weather app for me?", visible, running)).toBe("com.apple.weather");
+    expect(selectComputerQuitTarget("Close the app", visible, running)).toBe("com.apple.Safari");
+    expect(() => selectComputerQuitTarget(context, [{ bundle: "com.apple.Safari", name: "Safari" }], [
+      { bundle: "com.apple.Safari", name: "Safari" },
+    ])).toThrow(/not running/);
+    expect(() => selectComputerQuitTarget("Close Ren app", visible, running)).toThrow(/cannot close/);
   });
 
   it("rejects invalid, oversized, or invented actions", () => {
