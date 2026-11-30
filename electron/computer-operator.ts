@@ -77,6 +77,29 @@ export async function planComputerAction(task: string, screenshot: string, recen
 
 type AppIdentity = { bundle: string; name: string };
 const validApp = (item: AppIdentity): boolean => Boolean(item && typeof item.bundle === "string" && typeof item.name === "string" && /^[\w.-]{3,160}$/.test(item.bundle) && item.name.trim());
+function launchedAppName(task: string): string | null {
+  const match = task.match(/\b(?:open|launch|bring up|switch to)\s+(?:(?:the|my|your|a|an)\s+)?([a-z0-9][\w.+-]*(?:\s+(?!(?:app|application|program|and|then|to|for|please)\b)[a-z0-9][\w.+-]*){0,3})/i);
+  return match?.[1]?.trim() ?? null;
+}
+
+function uniqueApps(apps: AppIdentity[]): AppIdentity[] {
+  return [...new Map(apps.filter(validApp).map((app) => [app.bundle, app])).values()];
+}
+
+function selectLaunchedApp(task: string, apps: AppIdentity[]): string {
+  const requested = launchedAppName(task)?.toLocaleLowerCase();
+  if (!requested || requested === "app") throw new Error("Name the app you want Ren to open.");
+  const available = uniqueApps(apps);
+  const exact = available.filter((app) => app.name.trim().toLocaleLowerCase() === requested);
+  // Common app names include a vendor prefix: "Excel" can name "Microsoft Excel".
+  // A suffix match never turns "Weather" into "Weather Lite".
+  const suffix = requested.includes(" ") ? [] : available.filter((app) => app.name.trim().toLocaleLowerCase().endsWith(` ${requested}`));
+  const matches = exact.length ? exact : suffix;
+  if (matches.some((app) => blockedApps.has(app.bundle))) throw new Error("Ren cannot operate that app through screen coordinates.");
+  if (matches.length > 1) throw new Error("More than one installed app matches the request. Specify which one Ren should use.");
+  if (matches.length === 1) return matches[0].bundle;
+  throw new Error("Ren could not find the named app on this Mac. Open or install it, then try again.");
+}
 function matchingApps(task: string, apps: AppIdentity[], allowPartial = true): AppIdentity[] {
   const matchesName = (item: AppIdentity) => {
     const name = item.name.trim();
@@ -96,6 +119,15 @@ export function selectComputerTarget(task: string, apps: AppIdentity[], runningA
   const visible = apps.filter(validApp);
   const running = runningApps.filter(validApp);
   const installed = installedApps.filter(validApp);
+  const launchName = launchedAppName(targetTask);
+  const opensVisibleObject = /(?:^|\s)(?:file|document|menu|tab|page|folder|window|link)$/i.test(launchName ?? "");
+  if (wantsAppLaunch(targetTask) && !opensVisibleObject) return selectLaunchedApp(targetTask, [...visible, ...running, ...installed]);
+  if (wantsAppLaunch(targetTask) && opensVisibleObject && !mentionsNamedTarget(targetTask)) {
+    const top = visible[0];
+    if (!top) throw new Error("Open the app you want Ren to operate, then ask again.");
+    if (blockedApps.has(top.bundle)) throw new Error("Keep the app you want Ren to use visible behind Ren, then try again.");
+    return top.bundle;
+  }
   const namedRunning = matchingApps(targetTask, running);
   const operableNamed = namedRunning.filter((item) => !blockedApps.has(item.bundle));
   // A named app can be in another macOS Space. Activation must bring a window

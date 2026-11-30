@@ -226,19 +226,25 @@ export function App() {
           let interruptProbeFrames = 0;
           let interruptProbeTimer: ReturnType<typeof setTimeout> | null = null;
           let interruptProbeHold: { pause(): void; resume(): void } | null = null;
-          let interruptProbeLastArmedAt = 0;
+          let interruptProbeNeedsQuiet = false;
+          let interruptProbeQuietFrames = 0;
           releaseInterruptProbe = (resume: boolean) => {
             if (interruptProbeTimer !== null) clearTimeout(interruptProbeTimer);
             interruptProbeTimer = null;
             interruptProbeFrames = 0;
-            if (resume && interruptProbeHold && speechHoldRef.current === interruptProbeHold) interruptProbeHold.resume();
+            if (resume && interruptProbeHold && speechHoldRef.current === interruptProbeHold) {
+              interruptProbeHold.resume();
+              // Continuous background speech must not pause the answer again.
+              // A new probe requires a quiet gap followed by a new voice onset.
+              interruptProbeNeedsQuiet = true;
+            }
+            if (!resume) interruptProbeNeedsQuiet = false;
             interruptProbeHold = null;
           };
-          const armInterruptProbe = (now: number) => {
-            if (!interruptProbeHold || (interruptProbeTimer !== null && now - interruptProbeLastArmedAt < 200)) return;
-            if (interruptProbeTimer !== null) clearTimeout(interruptProbeTimer);
-            interruptProbeLastArmedAt = now;
-            interruptProbeTimer = setTimeout(() => releaseInterruptProbe(true), 1_300);
+          const armInterruptProbe = () => {
+            if (!interruptProbeHold || interruptProbeTimer !== null) return;
+            // This is a hard maximum pause, independent of continued room audio.
+            interruptProbeTimer = setTimeout(() => releaseInterruptProbe(true), 1_800);
           };
           const wakePreRollFrames = Math.min(72, Math.max(12, Math.floor(context.sampleRate * 3 / 2048)));
           const drainWakeQueue = async () => {
@@ -350,14 +356,22 @@ export function App() {
               // the on-device wake engine can hear the rest of the phrase.
               // No audio is sent to dictation until the local wake hits.
               if (speechCancelRef.current && speechHoldRef.current) {
-                const now = Date.now();
                 const level = Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length);
-                interruptProbeFrames = level > 0.025 ? interruptProbeFrames + 1 : 0;
-                if (interruptProbeFrames >= 5 && !interruptProbeHold) {
+                if (level > 0.025) {
+                  interruptProbeQuietFrames = 0;
+                  if (!interruptProbeNeedsQuiet) interruptProbeFrames += 1;
+                } else {
+                  interruptProbeFrames = 0;
+                  if (interruptProbeNeedsQuiet && ++interruptProbeQuietFrames >= 5) {
+                    interruptProbeNeedsQuiet = false;
+                    interruptProbeQuietFrames = 0;
+                  }
+                }
+                if (interruptProbeFrames >= 5 && !interruptProbeHold && !interruptProbeNeedsQuiet) {
                   interruptProbeHold = speechHoldRef.current;
                   interruptProbeHold.pause();
-                  armInterruptProbe(now);
-                } else if (interruptProbeHold && level > 0.025) armInterruptProbe(now);
+                  armInterruptProbe();
+                }
               } else releaseInterruptProbe(false);
               recentAudio.push(samples);
               if (recentAudio.length > wakePreRollFrames) recentAudio.shift();
