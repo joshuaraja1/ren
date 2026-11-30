@@ -16,6 +16,7 @@ import { clearVisionSettings, saveVisionSettings, visionCredentials, visionStatu
 import { clearHostedImageSettings, hostedImageCredentials, hostedImageStatus, saveHostedImageSettings } from "./hosted-image-settings.js";
 import { assertScreenPrivacy, blockedCaptureApp, saveScreenPrivacySettings, screenPrivacySettings, visiblePrivacyApps } from "./screen-privacy.js";
 import { runNativeDesktopAction } from "./native-desktop-actions.js";
+import { prepareOpenApplyQueue, wantsOpenApplyQueue } from "./openapply.js";
 import { parseAskRequest } from "./request-validation.js";
 import { hasMeaningfulMotion } from "./frame-motion.js";
 import { isSameStableScreen } from "./screen-continuity.js";
@@ -681,6 +682,17 @@ app.whenReady().then(() => {
     requireMainRenderer(event);
     if (voicePaused) throw new Error("Ren is paused. Resume it before asking.");
     const value = parseAskRequest(request);
+    if (wantsOpenApplyQueue(value.question)) {
+      if (activeAskRequest) throw new Error("Ren is already handling a request.");
+      const controller = new AbortController();
+      activeAskRequest = { token: value.contextToken ?? "", controller };
+      try {
+        const answer = await prepareOpenApplyQueue(controller.signal);
+        return { answer, annotations: [], followUps: [], provider: "vision" as const };
+      } finally {
+        if (activeAskRequest?.controller === controller) activeAskRequest = null;
+      }
+    }
     const nativeAnswer = await runNativeDesktopAction(value.question, (location) => app.getPath(location));
     if (nativeAnswer !== null) return { answer: nativeAnswer, annotations: [], followUps: [], provider: "vision" as const };
     const nativeLaunch = value.question.trim().match(/^(?:please\s+)?(?:can you\s+)?(?:open|launch)\s+(?:the\s+)?([\p{L}\p{N}][\p{L}\p{N}_.+-]*(?:\s+[\p{L}\p{N}_.+-]+){0,3}?)\s*(?:\s+app)?[.!?]?$/iu);
