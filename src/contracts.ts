@@ -26,12 +26,15 @@ export type AskRequest = {
   question: string;
   frames: string[];
   history: ConversationTurn[];
+  inputMode?: "voice" | "text";
   pointer?: Point;
   contextToken?: string;
 };
 
 export type FocusBounds = { x: number; y: number; width: number; height: number };
 export type ScreenContext = { frames: string[]; pointer: Point; focus?: FocusBounds; contextToken?: string };
+export type ScreenPrivacySettings = { excludedApps: string[] };
+export type VisiblePrivacyApp = { bundle: string; name: string; protectedByDefault: boolean };
 
 export type AmbientStatus = {
   ready: boolean;
@@ -77,30 +80,39 @@ export type RenBridge = {
   setExpanded(expanded: boolean, tall?: boolean): Promise<void>;
   setCompanionVisible(visible: boolean): Promise<void>;
   captureContext(preserveVisual?: boolean, question?: string): Promise<ScreenContext>;
+  screenPrivacyStatus(): Promise<ScreenPrivacySettings>;
+  saveScreenPrivacySettings(excludedApps: string[]): Promise<ScreenPrivacySettings>;
+  visiblePrivacyApps(): Promise<VisiblePrivacyApp[]>;
   wakeAvailable(): Promise<boolean>;
   wakeStart(sampleRate: number): Promise<boolean>;
-  wakeFeed(samples: number[]): Promise<boolean>;
+  wakeFeed(samples: number[]): Promise<boolean | string>;
+  voiceDiagnostic?(stage: string, requestId: string): void;
   wakeStop(): Promise<void>;
   speechAvailable(): Promise<boolean>;
   speechStart(sampleRate: number): Promise<boolean>;
   speechFeed(samples: number[]): Promise<boolean>;
   speechFinish(): Promise<string>;
   speechStop(): Promise<void>;
+  onSpeechInput(listener: (input: { transcript?: string; error?: string }) => void): () => void;
   deepgramStatus(): Promise<DeepgramStatus>;
   saveDeepgramKey(key: string): Promise<DeepgramStatus>;
   clearDeepgramKey(): Promise<DeepgramStatus>;
   speak(id: string, text: string): Promise<boolean>;
+  cancelSpeech(id: string): Promise<boolean>;
   onSpeechData(listener: (data: { id: string; chunk?: string; done?: boolean; error?: string }) => void): () => void;
   ask(request: AskRequest): Promise<AskResponse>;
+  cancelAsk(contextToken?: string): Promise<boolean>;
   clearAnnotations(): Promise<void>;
   generateIllustration(automatic?: boolean): Promise<boolean>;
   onIllustration(listener: (image: Illustration | null) => void): () => void;
   onAnnotations(listener: (annotations: Annotation[]) => void): () => void;
   onVisualLesson(listener: (lesson: VisualLesson | null) => void): () => void;
+  overlayReady(): void;
   onOrbitPointer(listener: (point: Point) => void): () => void;
   onFocusSelection(listener: (kind: "circle" | "sketch") => void): () => void;
   onActivateVoice(listener: () => void): () => void;
   onOpenPanel(listener: () => void): () => void;
+  onOpenHome(listener: () => void): () => void;
   voiceShortcutAvailable(): Promise<boolean>;
   voiceModeStatus(): Promise<VoiceMode>;
   stopVoiceConversation(): Promise<VoiceMode>;

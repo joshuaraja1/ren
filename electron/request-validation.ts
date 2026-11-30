@@ -6,6 +6,7 @@ export type ValidAskRequest = {
   question: string;
   frames: string[];
   history: Turn[];
+  inputMode: "voice" | "text";
   pointer?: Point;
   focus?: Focus;
   contextToken?: string;
@@ -31,6 +32,7 @@ export function parseAskRequest(value: unknown): ValidAskRequest {
     question: raw.question.trim(),
     frames: raw.frames as string[],
     history: raw.history as Turn[],
+    inputMode: raw.inputMode === "voice" ? "voice" : "text",
     pointer: pointer && unit(pointer.x) && unit(pointer.y) ? { x: pointer.x, y: pointer.y } : undefined,
     focus: focus && unit(focus.x) && unit(focus.y) && unit(focus.width) && unit(focus.height)
       && focus.width > 0 && focus.height > 0 && focus.x + focus.width <= 1 && focus.y + focus.height <= 1

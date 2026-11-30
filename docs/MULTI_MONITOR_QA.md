@@ -18,6 +18,17 @@ Physical release checks on each OS:
    uses the remaining display and stale drawings can be cleared.
 6. Deny microphone access, relaunch, and confirm a visible fallback with no
    listening claim. Repeat after granting access in system settings.
+7. With reduced motion enabled, request an animated explanation. Check that
+   labels stay readable and the assembly can be inspected without motion.
+8. Open a protected password manager on the selected display. Confirm Ren
+   refuses a screen-aware answer, source thumbnail, app-control step, and
+   screen-derived illustration. Repeat with a user-selected protected app,
+   then with the protected window on a secondary display. Close the protected
+   window and confirm ordinary capture resumes.
+9. With two visible app windows, request one reversible action in a named app.
+   Confirm Ren acts only on that app, checks the screen after the action, and
+   stops when focus or the target window changes. Repeat after moving the
+   target window to the other display.
 
 These physical checks require the respective OS and two displays; automated
 geometry tests and package creation do not substitute for them.
@@ -37,4 +48,9 @@ geometry tests and package creation do not substitute for them.
   must disappear before it can point to a different part of the page.
 - Begin a circle and scroll before releasing. The circle must cancel. Disconnect
   or resize the selected display and confirm old selections and drawings clear.
-- Verify the underlying app receives no synthetic click or typing from Ren.
+- Verify drawing a circle does not synthesize a click or typing in the
+  underlying app. App control is a separate, explicit user request.
+
+Record the OS version, app build, display layout, permissions, requested task,
+observed result, and a pass/fail for each case. None of these physical checks
+has been signed off for the current release candidate.
