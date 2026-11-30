@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { activateComputerTarget, computerInputInvocation, nativeAction, parseComputerAction, performComputerAction, planComputerAction, quitComputerTarget, readComputerTarget, screenPoint, selectComputerQuitTarget, selectComputerTarget } from "./computer-operator.js";
-import { namedAppToQuit, targetRequestForAction, wantsAppQuit, wantsComputerExecution } from "./computer-intent.js";
+import { namedAppToQuit, namedAppsToQuit, targetRequestForAction, wantsAppQuit, wantsComputerExecution } from "./computer-intent.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -138,6 +138,15 @@ describe("computer action boundary", () => {
     expect(wantsAppQuit("Can you just close it for me, please? ")).toBe(true);
     expect(wantsAppQuit("Can you also quit Weather now? ")).toBe(true);
     expect(wantsAppQuit("I need you to quit the Weather app.")).toBe(true);
+    const recordedRequest = "Hey Ren, can you quit the Messages app and the Weather app for me?";
+    expect(wantsAppQuit(recordedRequest)).toBe(true);
+    expect(wantsComputerExecution(recordedRequest)).toBe(true);
+    expect(namedAppsToQuit(recordedRequest)).toEqual(["Messages", "Weather"]);
+    expect(targetRequestForAction(recordedRequest, [])).toBe(recordedRequest);
+    expect(namedAppsToQuit("Can you close Messages, Weather, and Notes?")).toEqual(["Messages", "Weather", "Notes"]);
+    const twoApps = [{ bundle: "com.apple.MobileSMS", name: "Messages" }, { bundle: "com.apple.weather", name: "Weather" }];
+    expect(namedAppsToQuit(recordedRequest)?.map((name) => selectComputerQuitTarget(`quit ${name} app`, twoApps, twoApps)))
+      .toEqual(["com.apple.MobileSMS", "com.apple.weather"]);
     expect(wantsComputerExecution("Now, can you close the app for me? ")).toBe(true);
     expect(wantsComputerExecution("Okay, and then close Weather, please.")).toBe(true);
     expect(namedAppToQuit("Okay, and then close Weather, please.")).toBe("Weather");
@@ -149,6 +158,7 @@ describe("computer action boundary", () => {
     expect(wantsAppQuit("Close enough")).toBe(false);
     expect(wantsAppQuit("Could you close this window, please?")).toBe(false);
     expect(wantsAppQuit("And then close the tab for me")).toBe(false);
+    expect(wantsAppQuit("Close the Messages window and Weather app")).toBe(false);
     expect(wantsAppQuit("Can you tell me how to close the Weather app?")).toBe(false);
     expect(wantsAppQuit("I just closed the Weather app.")).toBe(false);
     expect(wantsComputerExecution("How do I close the Weather app?")).toBe(false);

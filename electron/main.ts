@@ -36,7 +36,7 @@ import { consumeAgentJobCapture } from "./agent-job-capture.js";
 import { shouldUseCurrentScreen, wantsCurrentScreen, wantsSpatialGuidance } from "./screen-intent.js";
 import { wantsToDelegateCurrentTask, wantsGuidedWorkflow } from "./guided-workflow.js";
 import { activateComputerTarget, performComputerAction, planComputerAction, quitComputerTarget, readComputerTarget, type ComputerAction } from "./computer-operator.js";
-import { targetRequestForAction, wantsAppQuit, wantsComputerExecution } from "./computer-intent.js";
+import { namedAppsToQuit, targetRequestForAction, wantsAppQuit, wantsComputerExecution } from "./computer-intent.js";
 import { mayNeedCurrentInformation, planImplicitComputerTask, restrictImplicitComputerAction } from "./implicit-computer-task.js";
 
 type Illustration = { image: string; preview: boolean; width: number; height: number; registration?: ImageRegistration };
@@ -730,12 +730,30 @@ app.whenReady().then(() => {
       let replans = 0;
       try {
         await new Promise((resolve) => setTimeout(resolve, 160));
-        const targetApp = await readComputerTarget(script, targetRequest, display.bounds, controller.signal, explicitAppQuit ? "quit" : "operate");
-        await activateComputerTarget(script, targetApp, display.bounds, controller.signal);
         if (explicitAppQuit) {
-          await quitComputerTarget(script, targetApp, display.bounds, controller.signal);
-          return { answer: "I closed the app.", annotations: [], followUps: [], visualLesson: undefined, reusedVisual: false, autoIllustrate: false, provider: "vision" as const };
+          const names = namedAppsToQuit(value.question);
+          const requests = names && names.length > 1 ? names.map((name) => `quit ${name} app`) : [targetRequest];
+          // Resolve every named target before closing any of them. A missing or
+          // protected app must not leave a partly completed batch by accident.
+          const targets: string[] = [];
+          for (const request of requests) targets.push(await readComputerTarget(script, request, display.bounds, controller.signal, "quit"));
+          if (new Set(targets).size !== targets.length) throw new Error("Name each app only once when asking Ren to close several apps.");
+          const closed: string[] = [];
+          for (let index = 0; index < targets.length; index++) {
+            try {
+              await activateComputerTarget(script, targets[index], display.bounds, controller.signal);
+              await quitComputerTarget(script, targets[index], display.bounds, controller.signal);
+              closed.push(names?.[index] ?? "the app");
+            } catch (error) {
+              if (!closed.length) throw error;
+              const detail = error instanceof Error ? error.message : "Ren could not verify the closure.";
+              return { answer: `I closed ${closed.join(" and ")}, but could not close ${names?.[index] ?? "the next app"}: ${detail}`, annotations: [], followUps: [], visualLesson: undefined, reusedVisual: false, autoIllustrate: false, provider: "vision" as const };
+            }
+          }
+          return { answer: names ? `I closed ${names.join(" and ")}.` : "I closed the app.", annotations: [], followUps: [], visualLesson: undefined, reusedVisual: false, autoIllustrate: false, provider: "vision" as const };
         }
+        const targetApp = await readComputerTarget(script, targetRequest, display.bounds, controller.signal);
+        await activateComputerTarget(script, targetApp, display.bounds, controller.signal);
         await checkDisplayPrivacy(displayId);
         const initialScreen = await captureDisplay(displayId, captured.thumbnailSize);
         if (!initialScreen) throw new Error("Ren could not view the requested app after bringing it forward.");
