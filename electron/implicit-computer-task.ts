@@ -26,7 +26,8 @@ export function mayNeedCurrentInformation(question: string, history: Turn[] = []
   const text = question.trim().replace(/^(?:hey|hi)\s+(?:ren|run|ran|ryan)[,.\s]+/i, "");
   if (wantsCurrentScreen(text, history)) return false;
   if (/\b(?:how to|how do|how does|why|explain|teach|walk me through|guide me|step[ -]by[ -]step|make|create|build|write|draw|design)\b/i.test(text)) return false;
-  if (!currentInformationTopic.test(text) || /^what\s+(?:is|are)\s+(?:the\s+)?(?:weather|news|stocks?)\??$/i.test(text)) return false;
+  if (/^(?:tell me about|what\s+(?:is|are)\s+(?:a|an)\s+|what\s+does\s+\w+\s+mean\b)/i.test(text)) return false;
+  if (!currentInformationTopic.test(text) || /^what\s+(?:is|are)\s+(?:weather|news|stocks?)\??$/i.test(text)) return false;
   return /^(?:what(?:'s| is| are)|how(?:'s| is| are)|tell me|show me|give me|check|find out|look up|can you (?:tell me|check|find out|look up))\b/i.test(text);
 }
 

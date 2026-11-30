@@ -25,6 +25,8 @@ describe("implicit read-only device tasks", () => {
 
   it("considers direct result requests but leaves explanations and screen questions alone", () => {
     expect(mayNeedCurrentInformation("What's the weather?")).toBe(true);
+    expect(mayNeedCurrentInformation("What is the weather?")).toBe(true);
+    expect(mayNeedCurrentInformation("Tell me what the weather is")).toBe(true);
     expect(mayNeedCurrentInformation("Can you tell me the latest stock price?")).toBe(true);
     expect(mayNeedCurrentInformation("What are the news headlines? ")).toBe(true);
     expect(mayNeedCurrentInformation("What is 2 + 2?")).toBe(false);
@@ -32,7 +34,9 @@ describe("implicit read-only device tasks", () => {
     expect(mayNeedCurrentInformation("Can you tell me the latest score?")).toBe(false);
     expect(mayNeedCurrentInformation("What is this diagram?")).toBe(false);
     expect(mayNeedCurrentInformation("How does weather work?")).toBe(false);
-    expect(mayNeedCurrentInformation("What is the weather? ")).toBe(false);
+    expect(mayNeedCurrentInformation("What is weather? ")).toBe(false);
+    expect(mayNeedCurrentInformation("Tell me about weather")).toBe(false);
+    expect(mayNeedCurrentInformation("What is a stock?")).toBe(false);
     expect(mayNeedCurrentInformation("How do I open the Weather app?")).toBe(false);
     expect(mayNeedCurrentInformation("Write a note in Notes")).toBe(false);
   });
