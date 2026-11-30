@@ -377,6 +377,22 @@ describe("voice interruption and follow-ups", () => {
     await waitFor(() => expect(ask).toHaveBeenCalledWith(expect.objectContaining({ question: "explain the wheel" })));
   });
 
+  it("answers after local Hey Ren detection when cloud dictation omits the wake words", async () => {
+    let now = 10_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const ask = vi.fn(async () => response("Opening both apps."));
+    const harness = makeHarness(["Can you open the Messages app and the Weather app for me?"], ask as RenBridge["ask"]);
+    harness.wakeFeed.mockResolvedValueOnce("HEY_REN");
+    harness.renderApp();
+    await waitFor(() => expect(harness.processAudio).toBeTypeOf("function"));
+    harness.feedFrames(1);
+    await waitFor(() => expect(harness.speechStart).toHaveBeenCalledOnce());
+    now += 2_100;
+    harness.silence();
+    await waitFor(() => expect(ask).toHaveBeenCalledWith(expect.objectContaining({ question: "Can you open the Messages app and the Weather app for me?" })));
+    expect(harness.voiceDiagnostic.mock.calls.map(([stage]) => stage)).not.toContain("transcript_rejected");
+  });
+
   it("preserves the wake audio when the native detector responds after later microphone frames", async () => {
     const pendingWake = deferred<boolean | string>();
     const ask = vi.fn(async () => response("The answer."));
