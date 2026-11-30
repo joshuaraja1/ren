@@ -1,8 +1,15 @@
 import type { VisionCredentials } from "./vision-settings.js";
 import { wantsCurrentScreen } from "./screen-intent.js";
+import type { ComputerAction } from "./computer-operator.js";
 
 type Turn = { role: "user" | "assistant"; content: string };
 type Decision = { mode?: unknown; app?: unknown; confidence?: unknown };
+
+/** Implicit lookup may read a newly opened app, but never manipulate its UI. */
+export function restrictImplicitComputerAction(action: ComputerAction): ComputerAction {
+  if (action.action === "wait" || action.action === "done" || action.action === "blocked") return action;
+  return { action: "blocked", reason: "I opened the app, but using its controls needs a direct request from you." };
+}
 
 /**
  * Only direct requests for a present result are candidates for implicit app
@@ -55,5 +62,5 @@ export async function planImplicitComputerTask(
   let decision: { app: string } | null = null;
   try { decision = parseDecision(JSON.parse(content)); } catch { return null; }
   if (!decision) return null;
-  return `Open ${decision.app} and inspect its current visible information to answer this request: ${question.slice(0, 1000)}. Do not change data, submit forms, or claim facts that are not visible.`;
+  return `Open ${decision.app} and inspect its current visible information to answer this request: ${question.slice(0, 1000)}. Do not click, type, drag, scroll, press keys, change data, or claim facts that are not visible.`;
 }

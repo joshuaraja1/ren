@@ -37,7 +37,7 @@ import { shouldUseCurrentScreen, wantsCurrentScreen, wantsSpatialGuidance } from
 import { wantsToDelegateCurrentTask, wantsGuidedWorkflow } from "./guided-workflow.js";
 import { activateComputerTarget, performComputerAction, planComputerAction, readComputerTarget, type ComputerAction } from "./computer-operator.js";
 import { targetRequestForAction, wantsComputerExecution } from "./computer-intent.js";
-import { planImplicitComputerTask } from "./implicit-computer-task.js";
+import { planImplicitComputerTask, restrictImplicitComputerAction } from "./implicit-computer-task.js";
 
 type Illustration = { image: string; preview: boolean; width: number; height: number; registration?: ImageRegistration };
 type ActiveVisual = { lesson: VisualLesson; displayId: number; createdAt: number; referenceImage?: string };
@@ -741,7 +741,8 @@ app.whenReady().then(() => {
           if (controller.signal.aborted || voicePaused) throw new Error("Ren stopped operating the app.");
           if (!screen.getAllDisplays().some((item) => item.id === displayId && JSON.stringify(item.bounds) === JSON.stringify(display.bounds))) throw new Error("The display changed during this task.");
           await checkDisplayPrivacy(displayId);
-          const action = await planComputerAction(task, image, actions, credentials, controller.signal);
+          const proposedAction = await planComputerAction(task, image, actions, credentials, controller.signal);
+          const action = implicitComputerTask ? restrictImplicitComputerAction(proposedAction) : proposedAction;
           await activateComputerTarget(script, targetApp, display.bounds, controller.signal);
           const beforeAction = await captureDisplay(displayId, captured.thumbnailSize);
           if (!beforeAction) throw new Error("Ren could not recheck the screen before acting.");

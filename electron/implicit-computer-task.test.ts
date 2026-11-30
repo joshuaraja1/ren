@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mayNeedCurrentInformation, planImplicitComputerTask } from "./implicit-computer-task.js";
+import { mayNeedCurrentInformation, planImplicitComputerTask, restrictImplicitComputerAction } from "./implicit-computer-task.js";
 
 const credentials = { apiKey: "test-key", model: "test-model", baseUrl: "https://api.openai.com/v1" };
 const reply = (value: unknown) => ({
@@ -10,6 +10,19 @@ const reply = (value: unknown) => ({
 afterEach(() => vi.unstubAllGlobals());
 
 describe("implicit read-only device tasks", () => {
+  it("blocks every proposed input action without an explicit action request", () => {
+    const actions = [
+      { action: "click", x: 0.5, y: 0.5 },
+      { action: "type", text: "hello" },
+      { action: "key", key: "Return" },
+      { action: "drag", from: { x: 0.2, y: 0.2 }, to: { x: 0.8, y: 0.8 } },
+      { action: "scroll", x: 0.5, y: 0.5, lines: -2 },
+    ] as const;
+    for (const action of actions) expect(restrictImplicitComputerAction(action)).toMatchObject({ action: "blocked" });
+    expect(restrictImplicitComputerAction({ action: "wait" })).toEqual({ action: "wait" });
+    expect(restrictImplicitComputerAction({ action: "done", summary: "Visible result" })).toEqual({ action: "done", summary: "Visible result" });
+  });
+
   it("considers direct result requests but leaves explanations and screen questions alone", () => {
     expect(mayNeedCurrentInformation("What's the weather?")).toBe(true);
     expect(mayNeedCurrentInformation("Can you tell me the latest score?")).toBe(true);
@@ -25,7 +38,7 @@ describe("implicit read-only device tasks", () => {
     vi.stubGlobal("fetch", fetch);
     const task = await planImplicitComputerTask("What's the weather?", [], credentials);
     expect(task).toContain("Open Weather and inspect its current visible information");
-    expect(task).toContain("Do not change data");
+    expect(task).toContain("Do not click, type, drag, scroll");
     const request = JSON.parse(fetch.mock.calls[0][1].body as string);
     expect(JSON.stringify(request)).not.toContain("data:image");
   });
