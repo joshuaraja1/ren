@@ -25,10 +25,14 @@ describe("implicit read-only device tasks", () => {
 
   it("considers direct result requests but leaves explanations and screen questions alone", () => {
     expect(mayNeedCurrentInformation("What's the weather?")).toBe(true);
-    expect(mayNeedCurrentInformation("Can you tell me the latest score?")).toBe(true);
-    expect(mayNeedCurrentInformation("What is 2 + 2?")).toBe(true); // The planner must reject it.
+    expect(mayNeedCurrentInformation("Can you tell me the latest stock price?")).toBe(true);
+    expect(mayNeedCurrentInformation("What are the news headlines? ")).toBe(true);
+    expect(mayNeedCurrentInformation("What is 2 + 2?")).toBe(false);
+    expect(mayNeedCurrentInformation("Who is the president?")).toBe(false);
+    expect(mayNeedCurrentInformation("Can you tell me the latest score?")).toBe(false);
     expect(mayNeedCurrentInformation("What is this diagram?")).toBe(false);
     expect(mayNeedCurrentInformation("How does weather work?")).toBe(false);
+    expect(mayNeedCurrentInformation("What is the weather? ")).toBe(false);
     expect(mayNeedCurrentInformation("How do I open the Weather app?")).toBe(false);
     expect(mayNeedCurrentInformation("Write a note in Notes")).toBe(false);
   });
@@ -54,6 +58,9 @@ describe("implicit read-only device tasks", () => {
     { mode: "operate", app: "Weather", confidence: 0.65 },
     { mode: "operate", app: "../Weather", confidence: 1 },
     { mode: "operate", app: "Weather", confidence: 1.4 },
+    { mode: "operate", app: "Chase", confidence: 0.99 },
+    { mode: "operate", app: "Photos", confidence: 0.99 },
+    { mode: "operate", app: "Safari", confidence: 0.99 },
   ])("rejects an unsafe or uncertain plan: %j", async (decision) => {
     vi.stubGlobal("fetch", vi.fn(async () => reply(decision)));
     expect(await planImplicitComputerTask("What's the weather?", [], credentials)).toBeNull();
@@ -63,6 +70,8 @@ describe("implicit read-only device tasks", () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
     expect(await planImplicitComputerTask("Explain the weather chart", [], credentials)).toBeNull();
+    expect(await planImplicitComputerTask("What is 2 + 2?", [], credentials)).toBeNull();
+    expect(await planImplicitComputerTask("Who is the president?", [], credentials)).toBeNull();
     expect(await planImplicitComputerTask("What's the weather?", [], null)).toBeNull();
     expect(fetch).not.toHaveBeenCalled();
   });
