@@ -216,6 +216,13 @@ export async function quitComputerTarget(scriptPath: string, expectedBundle: str
   }
 }
 
+export async function launchComputerTarget(scriptPath: string, bundle: string, signal: AbortSignal): Promise<void> {
+  if (!/^[\w.-]{3,160}$/.test(bundle) || blockedApps.has(bundle)) throw new Error("Ren cannot open that app.");
+  const { command, args } = computerInputInvocation(scriptPath, { action: "launch-app", expectedBundle: bundle });
+  const { stdout } = await execFileAsync(command, args, { timeout: 12_000, maxBuffer: 100_000, signal });
+  if (!stdout.includes("REN_INPUT_OK")) throw new Error("Ren could not verify that the app opened.");
+}
+
 export async function activateComputerTarget(scriptPath: string, expectedBundle: string, bounds: Bounds, signal?: AbortSignal): Promise<void> {
   if (!/^[\w.-]{3,160}$/.test(expectedBundle) || blockedApps.has(expectedBundle)) throw new Error("Ren cannot operate that app through screen coordinates.");
   try {
