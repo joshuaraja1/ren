@@ -37,6 +37,7 @@ import { shouldUseCurrentScreen, wantsCurrentScreen, wantsSpatialGuidance } from
 import { wantsToDelegateCurrentTask, wantsGuidedWorkflow } from "./guided-workflow.js";
 import { activateComputerTarget, performComputerAction, planComputerAction, readComputerTarget, type ComputerAction } from "./computer-operator.js";
 import { targetRequestForAction, wantsComputerExecution } from "./computer-intent.js";
+import { planImplicitComputerTask } from "./implicit-computer-task.js";
 
 type Illustration = { image: string; preview: boolean; width: number; height: number; registration?: ImageRegistration };
 type ActiveVisual = { lesson: VisualLesson; displayId: number; createdAt: number; referenceImage?: string };
@@ -679,7 +680,19 @@ app.whenReady().then(() => {
     requireMainRenderer(event);
     if (voicePaused) throw new Error("Ren is paused. Resume it before asking.");
     const value = parseAskRequest(request);
-    if (wantsComputerExecution(value.question, value.history)) {
+    const explicitComputerTask = wantsComputerExecution(value.question, value.history);
+    let implicitComputerTask: string | null = null;
+    if (!explicitComputerTask && value.contextToken) {
+      const plannerController = new AbortController();
+      activeAskRequest = { token: value.contextToken, controller: plannerController };
+      try {
+        implicitComputerTask = await planImplicitComputerTask(value.question, value.history, await visionCredentials(), plannerController.signal).catch(() => null);
+        if (plannerController.signal.aborted || voicePaused) throw new Error("Ren stopped before it could choose how to help.");
+      } finally {
+        if (activeAskRequest?.controller === plannerController) activeAskRequest = null;
+      }
+    }
+    if (explicitComputerTask || implicitComputerTask) {
       if (computerOperatorBusy) throw new Error("Ren is already working in an app.");
       if (!value.contextToken) throw new Error("Invalid screen action request.");
       const captured = lastCaptureData?.token === value.contextToken ? lastCaptureData : null;
@@ -697,7 +710,7 @@ app.whenReady().then(() => {
         ? value.history.find((turn) => turn.role === "user" && wantsGuidedWorkflow(turn.content))?.content
         : undefined;
       if (wantsToDelegateCurrentTask(value.question) && !originalTask) return { answer: "Tell me which task you want me to do in the visible app.", annotations: [], followUps: [], visualLesson: undefined, reusedVisual: false, autoIllustrate: false, provider: "vision" as const };
-      const task = originalTask ? `${originalTask}\nThe user now asks Ren to do this task for them.` : value.question;
+      const task = implicitComputerTask ?? (originalTask ? `${originalTask}\nThe user now asks Ren to do this task for them.` : value.question);
       const targetRequest = targetRequestForAction(task, value.history);
       const controller = new AbortController();
       activeAskRequest = { token: value.contextToken, controller };
