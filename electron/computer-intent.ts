@@ -4,9 +4,18 @@ export function mentionsNamedTarget(question: string): boolean {
   return /\b(?:in|using)\s+(?!(?:a|an|the|my|your|this|that)\b)[a-z][\w.+-]{1,}(?:\s+[\w.+-]+){0,3}/i.test(question);
 }
 
+/** An instruction to bring an app forward, including a later clause in a spoken question. */
+export function wantsAppLaunch(question: string): boolean {
+  const command = question.trim().replace(/^(?:hey|hi)\s+(?:ren|run|ran|ryan)[,.\s]+/i, "").trim();
+  return /(?:^|[.!?,;]\s+)(?:(?:please|can|could|would|will)\s+(?:you\s+)?)?(?:go ahead and\s+)?(?:open|launch|bring up|switch to)\s+(?:(?:the|my|your)\s+)?[a-z0-9][\w.+-]*(?:\s+[a-z0-9][\w.+-]*){0,3}/i.test(command)
+    || /\b(?:i want|i need|i(?:'d| would) like)\s+(?:you|ren)\s+to\s+(?:open|launch|bring up|switch to)\s+(?:(?:the|my|your)\s+)?[a-z0-9]/i.test(command);
+}
+
 /** Keep a short action follow-up in the same app or web field as the prior turn. */
 export function targetRequestForAction(question: string, history: { role: "user" | "assistant"; content: string }[]): string {
   const namesTarget = (text: string) => mentionsNamedTarget(text)
+    || wantsAppLaunch(text)
+    || /\b(?:in|into|on)\s+(?:(?:a|an|the|my|your)\s+)?(?:google\s+docs?|notes?|pages?|sheets?|slides?|document)\b/i.test(text)
     || /\b(?:text|search|chat)\s*box\b|\b(?:input|comment)\s*field\b/i.test(text)
     || /\b(?:in|using)\s+(?:the|my)\s+[A-Z][\w.+-]{2,}\b/.test(text);
   if (namesTarget(question)) return question;
@@ -21,11 +30,13 @@ export function targetRequestForAction(question: string, history: { role: "user"
 
 export function wantsComputerExecution(question: string, history: { role: "user" | "assistant"; content: string }[] = []): boolean {
   const command = question.trim().replace(/^(?:hey|hi)\s+(?:ren|run|ran|ryan)[,.\s]+/i, "").trim();
-  if (/^(?:how|where|why|what|(?:(?:can|could|would|will) you\s+)?(?:explain|describe|teach|tell me|show me|walk me through|guide me through|help me understand))\b/i.test(command)) return false;
+  const appLaunch = wantsAppLaunch(command);
+  if (!appLaunch && /^(?:how|where|why|what|(?:(?:can|could|would|will) you\s+)?(?:explain|describe|teach|tell me|show me|walk me through|guide me through|help me understand))\b/i.test(command)) return false;
   // A short second utterance often omits both "for me" and the app name. It
   // must still reach the same screen operator as the first explicit typing task.
   const directTyping = /^(?:(?:please|could you please)\s+)?(?:(?:can|could|would|will)\s+you\s+|i(?:'d| would) like you to\s+)?(?:go ahead and\s+)?(?:type|enter|paste)\b(?!\s+of\b)/i.test(command);
   const writeInField = /\b(?:write|put)\b.{0,120}\b(?:in|into)\b.{0,50}\b(?:text\s*box|input|field|chat|search|comment)\b/i.test(command);
+  const writeInDocument = /\b(?:write|draft|compose|add|insert)\b.{0,120}\b(?:in|into|on)\s+(?:(?:a|an|the|my|your)\s+)?(?:google\s+docs?|docs?|notes?|pages?|sheets?|slides?|document)\b/i.test(command);
   const visibleAction = /\b(?:click|type|drag|scroll|select|press|fill out|move the cursor)\b.{0,100}\b(?:this|that|the|for me|on (?:my|the) screen)\b/i.test(question)
     || /\bdraw\b.{0,100}\b(?:on (?:my|the) screen|in (?:this|the|my) (?:app|software|program))\b/i.test(question);
   const actionRequest = /\b(?:do|perform|complete|finish|set up|configure|operate|make|create|build|run)\b/i.test(question);
@@ -35,5 +46,5 @@ export function wantsComputerExecution(question: string, history: { role: "user"
   const embeddedDelegation = /\b(?:can|could|will|would) you\s+(?:do|make|create|build|finish|run)\s+(?:it|that|this)\s+for me\b/i.test(question);
   const followup = /^(?:(?:can|could|will|would) you\s+|please\s+)?(?:do|make|create|build|finish|run)\s+(?:it|that|this|the model|the analysis)\s+(?:for me|yourself)[?.! ]*$/i.test(question.trim())
     && history.some((turn) => turn.role === "user" && /\b(?:walk me through|guide me through|step[ -]by[ -]step|show me how to)\b/i.test(turn.content));
-  return directTyping || writeInField || visibleAction || inApp || anaphoric || embeddedDelegation || followup;
+  return appLaunch || directTyping || writeInField || writeInDocument || visibleAction || inApp || anaphoric || embeddedDelegation || followup;
 }

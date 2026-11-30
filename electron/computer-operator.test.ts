@@ -35,6 +35,38 @@ describe("computer action boundary", () => {
     expect(() => selectComputerTarget("Type hello in Excel", [
       { bundle: "com.apple.Safari", name: "Safari" },
     ])).toThrow(/named app/);
+    expect(selectComputerTarget("Open the Weather app and tell me the forecast", [
+      { bundle: "com.apple.Safari", name: "Safari" },
+    ], [
+      { bundle: "com.apple.Safari", name: "Safari" },
+      { bundle: "ai.ren.teacher", name: "Ren" },
+    ], [
+      { bundle: "com.apple.weather", name: "Weather" },
+    ])).toBe("com.apple.weather");
+    expect(selectComputerTarget("Type hello", [
+      { bundle: "com.apple.Safari", name: "Safari" },
+    ], [], [
+      { bundle: "com.apple.TextEdit", name: "TextEdit" },
+    ])).toBe("com.apple.Safari");
+    expect(selectComputerTarget("Write hello in Notes", [], [], [
+      { bundle: "com.apple.Notes", name: "Notes" },
+    ])).toBe("com.apple.Notes");
+    expect(selectComputerTarget("Write hello in a Google Doc", [
+      { bundle: "com.apple.Safari", name: "Safari" },
+    ], [], [])).toBe("com.apple.Safari");
+    expect(() => selectComputerTarget("Open the Weather app", [
+      { bundle: "com.apple.Safari", name: "Safari" },
+    ], [], [])).toThrow(/could not find the named app/);
+    expect(() => selectComputerTarget("Open Weather", [], [], [
+      { bundle: "com.apple.weather", name: "Weather" },
+      { bundle: "com.example.weather", name: "Weather" },
+    ])).toThrow(/More than one installed app/);
+    expect(() => selectComputerTarget("Open Weather", [], [], [
+      { bundle: "com.example.weatherlite", name: "Weather Lite" },
+    ])).toThrow(/could not find the named app/);
+    expect(() => selectComputerTarget("Open Ren for me", [], [], [
+      { bundle: "ai.ren.teacher", name: "Ren" },
+    ])).toThrow(/cannot operate/);
   });
   it("maps image fractions to Electron/Quartz screen points, including an offset display", () => {
     const bounds = { x: -1440, y: 180, width: 1440, height: 900 };
@@ -88,6 +120,12 @@ describe("computer action boundary", () => {
       { role: "assistant", content: "I typed hello." },
     ])).toBe(true);
     expect(wantsComputerExecution("Can you write hello in the ChatGPT text box?")).toBe(true);
+    expect(wantsComputerExecution("What's the weather? Open the Weather app and tell me.")).toBe(true);
+    expect(wantsComputerExecution("What's the weather, can you open the weather app and tell me?")).toBe(true);
+    expect(wantsComputerExecution("Hey Ren, open Notes and write a draft for me.")).toBe(true);
+    expect(wantsComputerExecution("I need you to launch the calculator app.")).toBe(true);
+    expect(wantsComputerExecution("Write hello in Notes for me")).toBe(true);
+    expect(wantsComputerExecution("Write hello on a Google Doc for me")).toBe(true);
     expect(wantsComputerExecution("Please enter hello into the search field")).toBe(true);
     expect(wantsComputerExecution("How do I build this plane in my design software?", history)).toBe(false);
     expect(wantsComputerExecution("How does meshing work?", history)).toBe(false);
@@ -95,6 +133,10 @@ describe("computer action boundary", () => {
     expect(wantsComputerExecution("Explain how to create a file in Excel", history)).toBe(false);
     expect(wantsComputerExecution("Can you show me how to create a chart in Excel?", history)).toBe(false);
     expect(wantsComputerExecution("Tell me where to click this button", history)).toBe(false);
+    expect(wantsComputerExecution("How do I open the Weather app?", history)).toBe(false);
+    expect(wantsComputerExecution("What will happen when I open the Weather app?", history)).toBe(false);
+    expect(wantsComputerExecution("What's the weather in Chicago?", history)).toBe(false);
+    expect(wantsComputerExecution("Tell me the weather", history)).toBe(false);
     expect(wantsComputerExecution("Create a summary in plain English")).toBe(false);
     expect(wantsComputerExecution("Create a document in plain English")).toBe(false);
     expect(wantsComputerExecution("Do this math for me")).toBe(false);
@@ -113,6 +155,7 @@ describe("computer action boundary", () => {
     ])).toBe("com.apple.Safari");
     expect(targetRequestForAction("Type this in TextEdit", history)).toBe("Type this in TextEdit");
     expect(targetRequestForAction("Type this in the Chrome browser", history)).toBe("Type this in the Chrome browser");
+    expect(targetRequestForAction("Open the Weather app", history)).toBe("Open the Weather app");
     expect(targetRequestForAction("Type thanks", [
       ...history,
       { role: "user", content: "Type hello, how are you?" },
