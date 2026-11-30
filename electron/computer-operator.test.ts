@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { activateComputerTarget, computerInputInvocation, nativeAction, parseComputerAction, performComputerAction, planComputerAction, quitComputerTarget, readComputerTarget, screenPoint, selectComputerQuitTarget, selectComputerTarget } from "./computer-operator.js";
-import { targetRequestForAction, wantsAppQuit, wantsComputerExecution } from "./computer-intent.js";
+import { namedAppToQuit, targetRequestForAction, wantsAppQuit, wantsComputerExecution } from "./computer-intent.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -132,10 +132,26 @@ describe("computer action boundary", () => {
     expect(wantsAppQuit("Can you quit Weather app?")).toBe(true);
     expect(wantsAppQuit("Can you close the Weather app for me?")).toBe(true);
     expect(wantsAppQuit("Close it for me")).toBe(true);
+    expect(wantsAppQuit("Now, can you close the app for me? ")).toBe(true);
+    expect(wantsAppQuit("Okay, and then close Weather, please.")).toBe(true);
+    expect(wantsAppQuit("And can you close out the Weather app now? ")).toBe(true);
+    expect(wantsAppQuit("Can you just close it for me, please? ")).toBe(true);
+    expect(wantsAppQuit("Can you also quit Weather now? ")).toBe(true);
+    expect(wantsAppQuit("I need you to quit the Weather app.")).toBe(true);
+    expect(wantsComputerExecution("Now, can you close the app for me? ")).toBe(true);
+    expect(wantsComputerExecution("Okay, and then close Weather, please.")).toBe(true);
+    expect(namedAppToQuit("Okay, and then close Weather, please.")).toBe("Weather");
+    expect(namedAppToQuit("Now, can you close the app for me? ")).toBe(null);
     expect(wantsComputerExecution("Close Weather app")).toBe(true);
     expect(wantsAppQuit("How do I close the app? ")).toBe(false);
     expect(wantsAppQuit("Close the window")).toBe(false);
     expect(wantsAppQuit("Close the document in Weather")).toBe(false);
+    expect(wantsAppQuit("Close enough")).toBe(false);
+    expect(wantsAppQuit("Could you close this window, please?")).toBe(false);
+    expect(wantsAppQuit("And then close the tab for me")).toBe(false);
+    expect(wantsAppQuit("Can you tell me how to close the Weather app?")).toBe(false);
+    expect(wantsAppQuit("I just closed the Weather app.")).toBe(false);
+    expect(wantsComputerExecution("How do I close the Weather app?")).toBe(false);
     const history = [
       { role: "user" as const, content: "Open Weather app and tell me what it shows" },
       { role: "assistant" as const, content: "Weather is showing Chicago" },
@@ -143,10 +159,12 @@ describe("computer action boundary", () => {
     const context = targetRequestForAction("Close the app", history);
     expect(context).toBe(history[0].content);
     expect(targetRequestForAction("Close it for me", history)).toBe(history[0].content);
+    expect(targetRequestForAction("Now, can you close the app for me?", history)).toBe(history[0].content);
     expect(selectComputerQuitTarget(context, visible, running)).toBe("com.apple.weather");
     expect(targetRequestForAction("Close Safari app", history)).toBe("Close Safari app");
     expect(selectComputerQuitTarget("Close Safari app", visible, running)).toBe("com.apple.Safari");
     expect(selectComputerQuitTarget("Can you close the Weather app for me?", visible, running)).toBe("com.apple.weather");
+    expect(selectComputerQuitTarget("Okay, and then close Weather, please.", visible, running)).toBe("com.apple.weather");
     expect(selectComputerQuitTarget("Close the app", visible, running)).toBe("com.apple.Safari");
     expect(() => selectComputerQuitTarget(context, [{ bundle: "com.apple.Safari", name: "Safari" }], [
       { bundle: "com.apple.Safari", name: "Safari" },

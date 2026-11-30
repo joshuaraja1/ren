@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { VisionCredentials } from "./vision-settings.js";
 import type { Bounds } from "./display-geometry.js";
-import { mentionsNamedTarget, wantsAppLaunch } from "./computer-intent.js";
+import { mentionsNamedTarget, namedAppToQuit, wantsAppLaunch } from "./computer-intent.js";
 
 const execFileAsync = promisify(execFile);
 const blockedApps = new Set(["ai.ren.teacher", "com.openai.codex", "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "org.alacritty", "com.apple.systempreferences"]);
@@ -100,18 +100,11 @@ function selectLaunchedApp(task: string, apps: AppIdentity[]): string {
   if (matches.length === 1) return matches[0].bundle;
   throw new Error("Ren could not find the named app on this Mac. Open or install it, then try again.");
 }
-function requestedQuitAppName(task: string): string | null {
-  const clean = task.trim().replace(/^(?:hey|hi)\s+(?:ren|run|ran|ryan)[,.\s]+/i, "");
-  const match = clean.match(/^(?:(?:please|can you|could you|would you|will you|i want you to|i need you to)\s+)?(?:go ahead and\s+)?(?:close|quit|exit|shut down)\s+(?:(?:the|my|this|that)\s+)?(.+?)(?:\s+for me)?[?.!\s]*$/i);
-  const name = match?.[1]?.trim().replace(/\s+(?:app|application|program)$/i, "");
-  return name && !/^(?:app|application|program|it)$/i.test(name) ? name : null;
-}
-
 /** Closing never launches an installed app merely to quit it. */
 export function selectComputerQuitTarget(task: string, visibleApps: AppIdentity[], runningApps: AppIdentity[]): string {
   const visible = uniqueApps(visibleApps);
   const running = uniqueApps(runningApps);
-  const named = requestedQuitAppName(task) ?? launchedAppName(task);
+  const named = namedAppToQuit(task) ?? launchedAppName(task);
   if (named) {
     const requested = named.toLocaleLowerCase();
     const exact = running.filter((app) => app.name.trim().toLocaleLowerCase() === requested);
