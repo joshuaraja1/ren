@@ -309,6 +309,24 @@ describe("voice interruption and follow-ups", () => {
     await waitFor(() => expect(ask).toHaveBeenCalledWith(expect.objectContaining({ question: "explain the wheel" })));
   });
 
+  it("preserves the wake audio when the native detector responds after later microphone frames", async () => {
+    const pendingWake = deferred<boolean | string>();
+    const ask = vi.fn(async () => response("The answer."));
+    const harness = makeHarness(["Hey Ren, explain this"], ask as RenBridge["ask"]);
+    harness.wakeFeed.mockImplementationOnce(() => pendingWake.promise);
+    harness.renderApp();
+    await waitFor(() => expect(harness.processAudio).toBeTypeOf("function"));
+    harness.feedFrames(1, .09);
+    await waitFor(() => expect(harness.wakeFeed).toHaveBeenCalledOnce());
+    // Simulate slow KWS IPC under load. The live microphone ring moves on,
+    // but the first batch still contains the user's wake phrase.
+    harness.feedFrames(75, .03);
+    await act(async () => pendingWake.resolve("HEY_REN"));
+    await waitFor(() => expect(harness.speechStart).toHaveBeenCalledOnce());
+    await waitFor(() => expect(harness.speechFeed).toHaveBeenCalled());
+    expect(harness.speechFeed.mock.calls.some(([samples]) => Math.abs(samples[0] - .09) < .001)).toBe(true);
+  });
+
   it("preserves speech between a standalone wake phrase and the next dictation stream", async () => {
     let now = 10_000;
     vi.spyOn(Date, "now").mockImplementation(() => now);

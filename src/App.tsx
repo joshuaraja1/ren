@@ -247,6 +247,11 @@ export function App() {
             interruptProbeTimer = setTimeout(() => releaseInterruptProbe(true), 1_800);
           };
           const wakePreRollFrames = Math.min(72, Math.max(12, Math.floor(context.sampleRate * 3 / 2048)));
+          const wakeBeforeFrames = Math.floor(context.sampleRate * 1.5 / 2048);
+          // Native KWS runs asynchronously. Keep enough history to anchor the
+          // cloud pre-roll to the batch that actually triggered the keyword,
+          // even if later microphone frames arrive while its IPC is pending.
+          const wakeHistoryFrames = Math.max(wakePreRollFrames, Math.floor(context.sampleRate * 5.5 / 2048));
           const drainWakeQueue = async () => {
             if (drainingWake) return;
             drainingWake = true;
@@ -254,8 +259,8 @@ export function App() {
               while (wakeQueue.length && !disposed && !voicePausedRef.current && !dictationActiveRef.current && !alwaysOnRef.current) {
                 // Preserve consecutive audio while the native detector works.
                 // Batching four frames also avoids one IPC round trip per frame.
-                const batch = wakeQueue.splice(0, 4).flat();
-                const keyword = await window.ren!.wakeFeed(batch);
+                const batchFrames = wakeQueue.splice(0, 4);
+                const keyword = await window.ren!.wakeFeed(batchFrames.flat());
                 if (keyword) {
                   releaseInterruptProbe(false);
                   voiceTraceIdRef.current = crypto.randomUUID();
@@ -269,8 +274,16 @@ export function App() {
                   }
                   if (keyword === "STOP_REN" || keyword === "ENOUGH_REN" || keyword === "REN_STOP") continue;
                   traceVoice("wake_detected");
+                  const batchIndex = recentAudio.lastIndexOf(batchFrames[batchFrames.length - 1]);
+                  const wakeStartIndex = Math.max(0, batchIndex - wakeBeforeFrames);
+                  // Include the wake phrase plus a question spoken during a
+                  // delayed detector response. Bound the burst for the live
+                  // speech provider's realtime audio allowance.
+                  const wakeAudio = batchIndex < 0
+                    ? recentAudio.slice(-wakePreRollFrames)
+                    : recentAudio.slice(wakeStartIndex, wakeStartIndex + wakePreRollFrames);
                   wakeQueue.length = 0;
-                  if (nativeSpeechRef.current) void startNativeDictation(recentAudio.slice(), false, true);
+                  if (nativeSpeechRef.current) void startNativeDictation(wakeAudio, false, true);
                   else handleAmbientTranscript("Hey Ren");
                   break;
                 }
@@ -374,7 +387,7 @@ export function App() {
                 }
               } else releaseInterruptProbe(false);
               recentAudio.push(samples);
-              if (recentAudio.length > wakePreRollFrames) recentAudio.shift();
+              if (recentAudio.length > wakeHistoryFrames) recentAudio.shift();
               wakeQueue.push(samples);
               if (wakeQueue.length > wakePreRollFrames) wakeQueue.shift();
               void drainWakeQueue();
@@ -407,7 +420,7 @@ export function App() {
             wasAwaitingFollowUp = false;
             if (!nativeWakeRef.current || Date.now() < suppressSpeechUntilRef.current) { wakeQueue.length = 0; return; }
             recentAudio.push(samples);
-            if (recentAudio.length > wakePreRollFrames) recentAudio.shift();
+            if (recentAudio.length > wakeHistoryFrames) recentAudio.shift();
             wakeQueue.push(samples);
             if (wakeQueue.length > wakePreRollFrames) wakeQueue.shift();
             void drainWakeQueue();
