@@ -62,7 +62,7 @@ export function feedWake(samples: unknown) {
   const now = Date.now();
   if (now - lastWake < 2500) return false;
   lastWake = now;
-  return true;
+  return detected;
 }
 
 export function stopWake() { spotter = null; stream = null; resampler = null; lastWake = 0; }

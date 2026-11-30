@@ -1,4 +1,6 @@
 /** Short spoken commands that end the current voice conversation and cancel its work. */
 export function isVoiceStopCommand(transcript: string) {
-  return /^(?:stop(?:\s+(?:listening|talking|speaking|the\s+(?:answer|response|task|job)))?|enough|that(?:'|’)s\s+enough|be\s+quiet|goodbye|bye(?:\s+ren)?|cancel)[.!\s]*$/i.test(transcript.trim());
+  const command = transcript.trim().replace(/^(?:hey\s+)?(?:ren|run|ran|ryan|wren)[,.:;!\s-]+/i, "")
+    .replace(/[,.:;!\s-]+(?:ren|run|ran|ryan|wren)[.!\s]*$/i, "");
+  return /^(?:stop(?:\s+(?:listening|talking|speaking|the\s+(?:answer|response|task|job)))?|enough|that(?:'|’)s\s+enough|be\s+quiet|goodbye|bye|cancel)[.!\s]*$/i.test(command);
 }

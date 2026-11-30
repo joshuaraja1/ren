@@ -85,7 +85,7 @@ export type RenBridge = {
   visiblePrivacyApps(): Promise<VisiblePrivacyApp[]>;
   wakeAvailable(): Promise<boolean>;
   wakeStart(sampleRate: number): Promise<boolean>;
-  wakeFeed(samples: number[]): Promise<boolean>;
+  wakeFeed(samples: number[]): Promise<boolean | string>;
   voiceDiagnostic?(stage: string, requestId: string): void;
   wakeStop(): Promise<void>;
   speechAvailable(): Promise<boolean>;

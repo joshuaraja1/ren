@@ -27,8 +27,10 @@ function makeHarness(transcripts: string[], ask: RenBridge["ask"]) {
   let agentJobUpdate: ((snapshot: AgentJobSnapshot) => void) | null = null;
   const stoppedSources: Array<ReturnType<typeof vi.fn>> = [];
   const audioSources: Array<{ onended: (() => void) | null }> = [];
+  const audioContexts: Array<{ state: string }> = [];
 
   class FakeAudioContext {
+    constructor() { audioContexts.push(this); }
     sampleRate = 48_000;
     currentTime = 0;
     state = "running";
@@ -66,7 +68,7 @@ function makeHarness(transcripts: string[], ask: RenBridge["ask"]) {
   const speechStart = vi.fn(async () => true);
   const speechFeed = vi.fn(async (_samples: number[]) => true);
   const speechFinish = vi.fn(async () => transcripts.shift() ?? "");
-  const wakeFeed = vi.fn(async (_samples: number[]) => false);
+  const wakeFeed = vi.fn(async (_samples: number[]): Promise<boolean | string> => false);
   const wakeStop = vi.fn(async () => {});
   const voiceDiagnostic = vi.fn();
   const speechStop = vi.fn(async () => {});
@@ -108,7 +110,7 @@ function makeHarness(transcripts: string[], ask: RenBridge["ask"]) {
 
   return {
     renderApp: () => render(<App />),
-    speechStart, speechFeed, speechStop, speechFinish, wakeFeed, wakeStop, voiceDiagnostic, cancelSpeech, cancelAsk, speak, captureContext, stoppedSources, audioSources,
+    speechStart, speechFeed, speechStop, speechFinish, wakeFeed, wakeStop, voiceDiagnostic, cancelSpeech, cancelAsk, speak, captureContext, stoppedSources, audioSources, audioContexts,
     startAgentJob, cancelAgentJob, runningJob,
     get processAudio() { return processAudio; },
     get speechData() { return speechData; },
@@ -171,6 +173,54 @@ describe("voice interruption and follow-ups", () => {
     await waitFor(() => expect(harness.speechFinish).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(harness.cancelSpeech).toHaveBeenCalled());
     expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["STOP_REN", "ENOUGH_REN"])("cancels playback immediately for local %s", async (keyword) => {
+    let now = 10_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const ask = vi.fn(async () => response("A long explanation."));
+    const harness = makeHarness(["Explain this"], ask as RenBridge["ask"]);
+    harness.wakeFeed.mockResolvedValueOnce(keyword);
+    harness.renderApp();
+    await waitFor(() => expect(harness.processAudio).toBeTypeOf("function"));
+    harness.activate();
+    await waitFor(() => expect(harness.speechStart).toHaveBeenCalledOnce());
+    await finishUtterance(harness, () => { now += 2_100; });
+    await waitFor(() => expect(harness.speak).toHaveBeenCalledOnce());
+    harness.feedFrames(1);
+    await waitFor(() => expect(harness.cancelSpeech).toHaveBeenCalledOnce());
+    expect(harness.speechStart).toHaveBeenCalledTimes(1);
+    expect(ask).toHaveBeenCalledOnce();
+    expect(harness.voiceDiagnostic.mock.calls.map(([stage]) => stage)).toContain("stop_detected");
+  });
+
+  it("briefly pauses playback for microphone speech and resumes if local wake does not confirm", async () => {
+    let now = 10_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    let resumeProbe: (() => void) | undefined;
+    const realSetTimeout = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation((handler, timeout, ...args) => {
+      if (timeout === 1_300 && typeof handler === "function") {
+        resumeProbe = () => (handler as (...values: unknown[]) => void)(...args);
+        return 0 as ReturnType<typeof setTimeout>;
+      }
+      return realSetTimeout(handler, timeout, ...args);
+    });
+    const ask = vi.fn(async () => response("A long answer."));
+    const harness = makeHarness(["Explain this"], ask as RenBridge["ask"]);
+    harness.renderApp();
+    await waitFor(() => expect(harness.processAudio).toBeTypeOf("function"));
+    harness.activate();
+    await waitFor(() => expect(harness.speechStart).toHaveBeenCalledOnce());
+    await finishUtterance(harness, () => { now += 2_100; });
+    await waitFor(() => expect(harness.speak).toHaveBeenCalledOnce());
+    harness.feedFrames(5);
+    expect(harness.audioContexts[1].state).toBe("suspended");
+    expect(resumeProbe).toBeTypeOf("function");
+    act(() => resumeProbe?.());
+    expect(harness.audioContexts[1].state).toBe("running");
+    expect(harness.cancelSpeech).not.toHaveBeenCalled();
+    expect(ask).toHaveBeenCalledOnce();
   });
 
   it("resumes an answer after background audio produces an unconfirmed wake hit", async () => {
@@ -539,5 +589,24 @@ describe("voice interruption and follow-ups", () => {
     await waitFor(() => expect(harness.speechFinish).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(harness.cancelAgentJob).toHaveBeenCalledWith("job-one"));
     expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("cancels an active agent job for a local Enough Ren keyword", async () => {
+    let now = 30_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const ask = vi.fn(async () => response("unused"));
+    const harness = makeHarness(["Start a job to research electric motors"], ask as RenBridge["ask"]);
+    harness.wakeFeed.mockResolvedValueOnce("ENOUGH_REN");
+    harness.renderApp();
+    await waitFor(() => expect(harness.processAudio).toBeTypeOf("function"));
+    harness.activate();
+    await waitFor(() => expect(harness.speechStart).toHaveBeenCalledOnce());
+    await finishUtterance(harness, () => { now += 2_100; });
+    await waitFor(() => expect(harness.startAgentJob).toHaveBeenCalledOnce());
+    harness.emitAgentJob(harness.runningJob);
+    harness.feedFrames(1);
+    await waitFor(() => expect(harness.cancelAgentJob).toHaveBeenCalledWith("job-one"));
+    expect(harness.speechStart).toHaveBeenCalledTimes(1);
+    expect(harness.voiceDiagnostic.mock.calls.map(([stage]) => stage)).toContain("stop_detected");
   });
 });

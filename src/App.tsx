@@ -205,6 +205,7 @@ export function App() {
     let media: MediaStream | null = null;
     let context: AudioContext | null = null;
     let processor: ScriptProcessorNode | null = null;
+    let releaseInterruptProbe: (resume: boolean) => void = () => {};
     void (async () => {
       const wakeAvailable = await window.ren?.wakeAvailable?.().catch(() => false);
       const speechAvailable = await window.ren?.speechAvailable?.().catch(() => { setError("Ren could not unlock Deepgram. Reconnect the key in settings."); return false; });
@@ -222,6 +223,23 @@ export function App() {
           const recentAudio: number[][] = [];
           const wakeQueue: number[][] = [];
           let drainingWake = false;
+          let interruptProbeFrames = 0;
+          let interruptProbeTimer: ReturnType<typeof setTimeout> | null = null;
+          let interruptProbeHold: { pause(): void; resume(): void } | null = null;
+          let interruptProbeLastArmedAt = 0;
+          releaseInterruptProbe = (resume: boolean) => {
+            if (interruptProbeTimer !== null) clearTimeout(interruptProbeTimer);
+            interruptProbeTimer = null;
+            interruptProbeFrames = 0;
+            if (resume && interruptProbeHold && speechHoldRef.current === interruptProbeHold) interruptProbeHold.resume();
+            interruptProbeHold = null;
+          };
+          const armInterruptProbe = (now: number) => {
+            if (!interruptProbeHold || (interruptProbeTimer !== null && now - interruptProbeLastArmedAt < 200)) return;
+            if (interruptProbeTimer !== null) clearTimeout(interruptProbeTimer);
+            interruptProbeLastArmedAt = now;
+            interruptProbeTimer = setTimeout(() => releaseInterruptProbe(true), 1_300);
+          };
           const wakePreRollFrames = Math.min(72, Math.max(12, Math.floor(context.sampleRate * 3 / 2048)));
           const drainWakeQueue = async () => {
             if (drainingWake) return;
@@ -231,8 +249,19 @@ export function App() {
                 // Preserve consecutive audio while the native detector works.
                 // Batching four frames also avoids one IPC round trip per frame.
                 const batch = wakeQueue.splice(0, 4).flat();
-                if (await window.ren!.wakeFeed(batch)) {
+                const keyword = await window.ren!.wakeFeed(batch);
+                if (keyword) {
+                  releaseInterruptProbe(false);
                   voiceTraceIdRef.current = crypto.randomUUID();
+                  // A two-word local stop keyword only cancels active work.
+                  // No room audio is sent to the cloud for this command.
+                  if ((keyword === "STOP_REN" || keyword === "ENOUGH_REN")
+                    && (speechCancelRef.current || askingRef.current || agentJobIdRef.current)) {
+                    wakeQueue.length = 0;
+                    void endVoiceConversation();
+                    break;
+                  }
+                  if (keyword === "STOP_REN" || keyword === "ENOUGH_REN") continue;
                   traceVoice("wake_detected");
                   wakeQueue.length = 0;
                   if (nativeSpeechRef.current) void startNativeDictation(recentAudio.slice(), false, true);
@@ -246,6 +275,7 @@ export function App() {
               wakeQueue.length = 0;
               nativeWakeRef.current = false;
               traceVoice("wake_failed");
+              releaseInterruptProbe(true);
               void window.ren?.wakeStop();
               setError("Local wake engine stopped. Click Ren to ask.");
             }
@@ -315,6 +345,20 @@ export function App() {
             // The cloud transcript must confirm the wake phrase before Ren
             // treats the recording as a command.
             if (!alwaysOnRef.current && nativeWakeRef.current && (speechCancelRef.current || askingRef.current || agentJobIdRef.current)) {
+              // Echo-cancelled microphone speech can begin while Ren's own
+              // answer masks the local wake phrase. Briefly duck playback so
+              // the on-device wake engine can hear the rest of the phrase.
+              // No audio is sent to dictation until the local wake hits.
+              if (speechCancelRef.current && speechHoldRef.current) {
+                const now = Date.now();
+                const level = Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length);
+                interruptProbeFrames = level > 0.025 ? interruptProbeFrames + 1 : 0;
+                if (interruptProbeFrames >= 5 && !interruptProbeHold) {
+                  interruptProbeHold = speechHoldRef.current;
+                  interruptProbeHold.pause();
+                  armInterruptProbe(now);
+                } else if (interruptProbeHold && level > 0.025) armInterruptProbe(now);
+              } else releaseInterruptProbe(false);
               recentAudio.push(samples);
               if (recentAudio.length > wakePreRollFrames) recentAudio.shift();
               wakeQueue.push(samples);
@@ -383,10 +427,14 @@ export function App() {
     recognition.onresult = (event) => {
       const finals = Array.from(event.results).filter((result) => result.isFinal).map((result) => result[0].transcript.trim()).filter(Boolean);
       const transcript = finals.at(-1);
-      if (!transcript || disposed || voicePausedRef.current || Date.now() < suppressSpeechUntilRef.current) return;
+      if (!transcript || disposed || voicePausedRef.current) return;
+      if (isVoiceStopCommand(transcript) && (speechCancelRef.current || askingRef.current || agentJobIdRef.current || conversationOpenRef.current)) {
+        void endVoiceConversation();
+        return;
+      }
+      if (Date.now() < suppressSpeechUntilRef.current) return;
       if (alwaysOnRef.current || (wakeSessionActiveRef.current && Date.now() < wakeSessionUntilRef.current)) {
-        if (isVoiceStopCommand(transcript)) void endVoiceConversation();
-        else void askQuestion(transcript, true);
+        void askQuestion(transcript, true);
       }
       else handleAmbientTranscript(transcript);
     };
@@ -411,6 +459,7 @@ export function App() {
       wakeEnabledRef.current = false;
       recognitionRef.current?.stop();
       processor?.disconnect();
+      releaseInterruptProbe(false);
       media?.getTracks().forEach((track) => track.stop());
       void context?.close();
       void window.ren?.wakeStop();
@@ -498,6 +547,7 @@ export function App() {
   }
 
   async function endVoiceConversation() {
+    traceVoice("stop_detected");
     interruptCurrentResponse();
     stopNativeDictation();
     closeWakeSession();
