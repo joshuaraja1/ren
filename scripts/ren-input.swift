@@ -185,6 +185,27 @@ guard apps.first?.bundle == expectedBundle,
     fputs("The active app changed or cannot be operated safely.\n", stderr)
     exit(14)
 }
+if action == "quit" {
+    guard let top = apps.first,
+          let target = NSRunningApplication(processIdentifier: top.pid),
+          target.bundleIdentifier == expectedBundle else {
+        fputs("The active app changed or cannot be operated safely.\n", stderr)
+        exit(14)
+    }
+    guard target.terminate() else {
+        fputs("REN_QUIT_NEEDS_ATTENTION\n", stderr)
+        exit(14)
+    }
+    for _ in 0..<50 {
+        if target.isTerminated { print("REN_INPUT_OK"); exit(0) }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+    if target.isTerminated { print("REN_INPUT_OK"); exit(0) }
+    // A document with unsaved changes may leave a confirmation dialog open.
+    // Never force-quit, and never report closure until the process has exited.
+    fputs("REN_QUIT_NEEDS_ATTENTION\n", stderr)
+    exit(14)
+}
 
 func location(_ raw: Any?) -> CGPoint? {
     guard let point = raw as? [String: Any],

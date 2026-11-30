@@ -100,6 +100,33 @@ function selectLaunchedApp(task: string, apps: AppIdentity[]): string {
   if (matches.length === 1) return matches[0].bundle;
   throw new Error("Ren could not find the named app on this Mac. Open or install it, then try again.");
 }
+function requestedQuitAppName(task: string): string | null {
+  const clean = task.trim().replace(/^(?:hey|hi)\s+(?:ren|run|ran|ryan)[,.\s]+/i, "");
+  const match = clean.match(/^(?:(?:please|can you|could you|would you|will you|i want you to|i need you to)\s+)?(?:go ahead and\s+)?(?:close|quit|exit|shut down)\s+(?:(?:the|my|this|that)\s+)?(.+?)(?:\s+for me)?[?.!\s]*$/i);
+  const name = match?.[1]?.trim().replace(/\s+(?:app|application|program)$/i, "");
+  return name && !/^(?:app|application|program|it)$/i.test(name) ? name : null;
+}
+
+/** Closing never launches an installed app merely to quit it. */
+export function selectComputerQuitTarget(task: string, visibleApps: AppIdentity[], runningApps: AppIdentity[]): string {
+  const visible = uniqueApps(visibleApps);
+  const running = uniqueApps(runningApps);
+  const named = requestedQuitAppName(task) ?? launchedAppName(task);
+  if (named) {
+    const requested = named.toLocaleLowerCase();
+    const exact = running.filter((app) => app.name.trim().toLocaleLowerCase() === requested);
+    const suffix = requested.includes(" ") ? [] : running.filter((app) => app.name.trim().toLocaleLowerCase().endsWith(` ${requested}`));
+    const matches = exact.length ? exact : suffix;
+    if (matches.some((app) => blockedApps.has(app.bundle))) throw new Error("Ren cannot close that app.");
+    if (matches.length > 1) throw new Error("More than one running app matches the request. Name the app more precisely.");
+    if (matches.length === 1) return matches[0].bundle;
+    throw new Error("That app is not running.");
+  }
+  const top = visible[0];
+  if (!top) throw new Error("There is no visible app to close. Name the app you mean.");
+  if (blockedApps.has(top.bundle)) throw new Error("Ren cannot close that app.");
+  return top.bundle;
+}
 function matchingApps(task: string, apps: AppIdentity[], allowPartial = true): AppIdentity[] {
   const matchesName = (item: AppIdentity) => {
     const name = item.name.trim();
@@ -163,7 +190,7 @@ export function selectComputerTarget(task: string, apps: AppIdentity[], runningA
   return top.bundle;
 }
 
-export async function readComputerTarget(scriptPath: string, task: string, bounds: Bounds, signal?: AbortSignal): Promise<string> {
+export async function readComputerTarget(scriptPath: string, task: string, bounds: Bounds, signal?: AbortSignal, mode: "operate" | "quit" = "operate"): Promise<string> {
   let stdout: string;
   try {
     const { command, args } = computerInputInvocation(scriptPath, { action: "identity", screenBounds: bounds });
@@ -176,7 +203,24 @@ export async function readComputerTarget(scriptPath: string, task: string, bound
   let inventory: { visible: AppIdentity[]; running: AppIdentity[]; installed?: AppIdentity[] };
   try { inventory = JSON.parse(json) as typeof inventory; } catch { throw new Error("Ren could not identify the visible app. Please try again."); }
   if (!Array.isArray(inventory?.visible) || !Array.isArray(inventory?.running) || !Array.isArray(inventory?.installed)) throw new Error("Ren could not identify the available apps. Please try again.");
-  return selectComputerTarget(task, inventory.visible, inventory.running, inventory.installed);
+  return mode === "quit"
+    ? selectComputerQuitTarget(task, inventory.visible, inventory.running)
+    : selectComputerTarget(task, inventory.visible, inventory.running, inventory.installed);
+}
+
+/** Ask the app to quit normally, and report success only after the process exits. */
+export async function quitComputerTarget(scriptPath: string, expectedBundle: string, bounds: Bounds, signal?: AbortSignal): Promise<void> {
+  if (!/^[\w.-]{3,160}$/.test(expectedBundle) || blockedApps.has(expectedBundle)) throw new Error("Ren cannot close that app.");
+  try {
+    const { command, args } = computerInputInvocation(scriptPath, { action: "quit", expectedBundle, screenBounds: bounds });
+    const { stdout } = await execFileAsync(command, args, { timeout: 12_000, maxBuffer: 100_000, signal });
+    if (!stdout.includes("REN_INPUT_OK")) throw new Error("The app did not close.");
+  } catch (error) {
+    const detail = String(error);
+    if (detail.includes("REN_QUIT_NEEDS_ATTENTION")) throw new Error("The app is still open. Check it for an unsaved-work prompt.");
+    if (detail.includes("active app changed")) throw new Error("The visible app changed before Ren could close it.");
+    throw new Error("Ren could not verify that the app closed.");
+  }
 }
 
 export async function activateComputerTarget(scriptPath: string, expectedBundle: string, bounds: Bounds, signal?: AbortSignal): Promise<void> {
