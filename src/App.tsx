@@ -581,8 +581,15 @@ export function App() {
     conversationOpenRef.current = false;
     awaitingFollowUpRef.current = false;
     alwaysOnRef.current = false;
-    if (window.ren?.stopVoiceConversation) await window.ren.stopVoiceConversation();
+    // Cancelling speech deliberately skips its onEnd callback, so the voice
+    // state must be cleared here before any async bridge call can delay it.
+    voiceStateRef.current = "idle";
+    setVoiceState("idle");
+    const stopMode = window.ren?.stopVoiceConversation?.().catch(() => {
+      setError("Ren could not turn off hands-free mode. Try again.");
+    });
     await setExpanded(false);
+    await stopMode;
   }
 
   function handleAgentJobUpdate(job: AgentJobSnapshot) {

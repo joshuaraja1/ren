@@ -74,6 +74,7 @@ function makeHarness(transcripts: string[], ask: RenBridge["ask"]) {
   const speechStop = vi.fn(async () => {});
   const cancelSpeech = vi.fn(async () => true);
   const cancelAsk = vi.fn(async () => true);
+  const stopVoiceConversation = vi.fn(async () => {});
   const speak = vi.fn(async (_id: string, _text: string) => true);
   const captureContext = vi.fn(async () => ({ frames: [], pointer: { x: .5, y: .5 }, contextToken: "test-context" }));
   const runningJob: AgentJobSnapshot = {
@@ -95,7 +96,7 @@ function makeHarness(transcripts: string[], ask: RenBridge["ask"]) {
     speechAvailable: async () => true,
     speechStart, speechFeed, speechFinish, speechStop,
     onSpeechData: (listener: typeof speechData) => { speechData = listener; return () => { speechData = null; }; },
-    speak, cancelSpeech, cancelAsk, captureContext, ask, startAgentJob, cancelAgentJob,
+    speak, cancelSpeech, cancelAsk, stopVoiceConversation, captureContext, ask, startAgentJob, cancelAgentJob,
     onAgentJobUpdate: (listener: typeof agentJobUpdate) => { agentJobUpdate = listener; return () => { agentJobUpdate = null; }; },
     onFocusSelection: () => () => {},
     onActivateVoice: (listener: () => void) => { activateVoice = listener; return () => { activateVoice = null; }; },
@@ -110,7 +111,7 @@ function makeHarness(transcripts: string[], ask: RenBridge["ask"]) {
 
   return {
     renderApp: () => render(<App />),
-    speechStart, speechFeed, speechStop, speechFinish, wakeFeed, wakeStop, voiceDiagnostic, cancelSpeech, cancelAsk, speak, captureContext, stoppedSources, audioSources, audioContexts,
+    speechStart, speechFeed, speechStop, speechFinish, wakeFeed, wakeStop, voiceDiagnostic, cancelSpeech, cancelAsk, stopVoiceConversation, speak, captureContext, stoppedSources, audioSources, audioContexts,
     startAgentJob, cancelAgentJob, runningJob,
     get processAudio() { return processAudio; },
     get speechData() { return speechData; },
@@ -180,7 +181,7 @@ describe("voice interruption and follow-ups", () => {
     vi.spyOn(Date, "now").mockImplementation(() => now);
     const ask = vi.fn(async () => response("A long explanation."));
     const harness = makeHarness(["Explain this"], ask as RenBridge["ask"]);
-    harness.wakeFeed.mockResolvedValueOnce(keyword);
+    harness.wakeFeed.mockResolvedValueOnce(keyword).mockResolvedValueOnce("HEY_REN");
     harness.renderApp();
     await waitFor(() => expect(harness.processAudio).toBeTypeOf("function"));
     harness.activate();
@@ -189,9 +190,35 @@ describe("voice interruption and follow-ups", () => {
     await waitFor(() => expect(harness.speak).toHaveBeenCalledOnce());
     harness.feedFrames(1);
     await waitFor(() => expect(harness.cancelSpeech).toHaveBeenCalledOnce());
+    await waitFor(() => expect(harness.stopVoiceConversation).toHaveBeenCalledOnce());
+    expect(screen.getByRole("button", { name: /start speaking to ren/i })).toHaveTextContent("Ready");
     expect(harness.speechStart).toHaveBeenCalledTimes(1);
     expect(ask).toHaveBeenCalledOnce();
     expect(harness.voiceDiagnostic.mock.calls.map(([stage]) => stage)).toContain("stop_detected");
+    harness.feedFrames(1);
+    await waitFor(() => expect(harness.speechStart).toHaveBeenCalledTimes(2));
+  });
+
+  it("returns to Ready before the backend finishes turning off hands-free mode", async () => {
+    let now = 10_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const backendStop = deferred<void>();
+    const harness = makeHarness(["Explain this"], vi.fn(async () => response("A long explanation.")) as RenBridge["ask"]);
+    harness.stopVoiceConversation.mockImplementationOnce(() => backendStop.promise);
+    harness.wakeFeed.mockResolvedValueOnce("STOP_REN").mockResolvedValueOnce("HEY_REN");
+    harness.renderApp();
+    await waitFor(() => expect(harness.processAudio).toBeTypeOf("function"));
+    harness.activate();
+    await waitFor(() => expect(harness.speechStart).toHaveBeenCalledOnce());
+    await finishUtterance(harness, () => { now += 2_100; });
+    await waitFor(() => expect(harness.speak).toHaveBeenCalledOnce());
+    harness.feedFrames(1);
+    await waitFor(() => expect(harness.cancelSpeech).toHaveBeenCalledOnce());
+    expect(screen.getByRole("button", { name: /start speaking to ren/i })).toHaveTextContent("Ready");
+    expect(harness.stopVoiceConversation).toHaveBeenCalledOnce();
+    harness.feedFrames(1);
+    await waitFor(() => expect(harness.speechStart).toHaveBeenCalledTimes(2));
+    await act(async () => backendStop.resolve());
   });
 
   it("bounds the playback pause during sustained background speech and waits for quiet before rearming", async () => {
